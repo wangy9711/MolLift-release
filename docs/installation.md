@@ -23,3 +23,26 @@ The optional GUI requires `pip install -e '.[annotator]'` and a desktop display.
 JSON annotation reading does not require Qt. Headless servers can perform all
 inference using annotations prepared on another computer.
 
+## Reproduce the CPU inference checks
+
+The GitHub Actions workflow tests Linux x86-64 with CPython 3.10.20. From the
+repository root, create a clean environment and run the same checks locally:
+
+```bash
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install pip==25.3
+python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+  -c configs/cpu-ci-constraints.txt -e '.[refiner,dev]'
+python -m pip check
+python -m mollift models --check
+CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  python -m pytest -q -rs
+```
+
+The workflow runs on pushes and pull requests. It verifies the bundled weight
+hashes and runs the four inference pipelines for each released model. The
+small-molecule example uses calibrated coordinates and the peptide example
+uses a partial image annotation. Each check requests two candidates and
+compares the selected SDF structure with the recorded candidate coordinates.
+
