@@ -9,26 +9,45 @@ import numpy as np
 import pytest
 from rdkit import Chem
 
+from mollift.cli import registry
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("pipeline", ["G", "GS", "GR", "GSR"])
-@pytest.mark.parametrize("model", ["mollift-drugs", "mollift-peptide"])
+@pytest.mark.parametrize("model", tuple(registry()))
+@pytest.mark.parametrize("pipeline", ("G", "GS", "GR", "GSR"))
 def test_cpu_predict_with_released_model(tmp_path, model, pipeline):
-    if model == "mollift-drugs":
+    if not model.startswith("mollift-peptide"):
         source = ["--input", "examples/small_molecule.json"]
     else:
         source = ["--annotation", "examples/peptide_annotation.json", "--pixels-per-angstrom", "40"]
 
+    # GR screens every refined draw. Use the standard budget for this arm.
+    count = 10 if pipeline == "GR" else 2
     output = tmp_path / "prediction"
     subprocess.run(
-        [sys.executable, "-m", "mollift", "predict", "--model", model, *source,
-         "--device", "cpu", "--pipeline", pipeline, "--samples", "2", "--threads", "1",
-         "--output", str(output)],
+        [
+            sys.executable,
+            "-m",
+            "mollift",
+            "predict",
+            "--model",
+            model,
+            *source,
+            "--device",
+            "cpu",
+            "--pipeline",
+            pipeline,
+            "--samples",
+            str(count),
+            "--threads",
+            "1",
+            "--output",
+            str(output),
+        ],
         cwd=ROOT,
         check=True,
-        timeout=180,
+        timeout=600,
     )
 
     report = json.loads((output / "run.json").read_text())
@@ -37,8 +56,14 @@ def test_cpu_predict_with_released_model(tmp_path, model, pipeline):
     assert report["pipeline"] == pipeline
     assert report["device"] == "cpu"
     index = report["selected_candidate_index"]
-    assert 0 <= index < report["samples"] == 2
+    assert 0 <= index < report["samples"] == count
 
+    assert report["selected_stereo"] == report["stereo_by_stage"][pipeline][index]
+    assert report["stereo_by_stage"]["G"] == report["chirality"]
+    if pipeline == "GSR":
+        assert report["solver_selected_index"] == index and report["refiner_calls"] == 1
+        assert [i for i, row in enumerate(report["stereo_by_stage"]["GSR"]) if row] == [index]
+        assert report["selected_stereo"]["all_specified_pass"]
     if "S" in pipeline:
         assert report["solver"] == "MolLift"
         assert np.isfinite(report["solver_objectives"][index])
@@ -58,5 +83,5 @@ def test_cpu_predict_with_released_model(tmp_path, model, pipeline):
         np.testing.assert_array_equal(atom_numbers, candidates["atomic_numbers"])
         coords = candidates[pipeline][index]
         assert np.isfinite(coords).all()
-        # The SDF writer rounds Cartesian coordinates to four decimal places.
-        np.testing.assert_allclose(structure.GetConformer().GetPositions(), coords, rtol=0, atol=1e-4)
+        assert "V3000" in (output / "selected.sdf").read_text()
+        np.testing.assert_allclose(structure.GetConformer().GetPositions(), coords, rtol=0, atol=5.01e-9)

@@ -21,20 +21,21 @@ def test_bundle_contains_only_released_checkpoints(tmp_path):
         registry[name] = entry
         (root / "checkpoints" / f"{name}.json").write_text(json.dumps(entry))
     (root / "mollift/models.json").write_text(json.dumps(registry))
-    for filename in ("latest.pt", "debug.cpt", "extra.safetensors"):
+    for filename in ("latest.pt", "intermediate.cpt", "extra.safetensors"):
         (root / "checkpoints" / filename).write_bytes(b"not released")
 
     destination = tmp_path / "release"
     package(root, destination)
-    assert {p.name for p in destination.iterdir()} == {
-        "mollift.zip", "release_manifest.json", "SHA256SUMS"
-    }
+    assert {p.name for p in destination.iterdir()} == {"mollift.zip", "release_manifest.json", "SHA256SUMS"}
     manifest = json.loads((destination / "release_manifest.json").read_text())
     with zipfile.ZipFile(destination / "mollift.zip") as archive:
         assert set(archive.namelist()) == {
-            "MolLift/README.md", "MolLift/mollift/models.json",
-            "MolLift/checkpoints/mollift-drugs.pt", "MolLift/checkpoints/mollift-drugs.json",
-            "MolLift/checkpoints/mollift-peptide.pt", "MolLift/checkpoints/mollift-peptide.json",
+            "MolLift/README.md",
+            "MolLift/mollift/models.json",
+            "MolLift/checkpoints/mollift-drugs.pt",
+            "MolLift/checkpoints/mollift-drugs.json",
+            "MolLift/checkpoints/mollift-peptide.pt",
+            "MolLift/checkpoints/mollift-peptide.json",
         }
         for filename, digest in manifest["source_files_sha256"].items():
             assert hashlib.sha256(archive.read(f"MolLift/{filename}")).hexdigest() == digest
@@ -47,8 +48,8 @@ def test_bundle_contains_only_released_checkpoints(tmp_path):
 def test_bundle_rejects_missing_checkpoint(tmp_path):
     root = tmp_path / "source"
     (root / "mollift").mkdir(parents=True)
-    (root / "mollift/models.json").write_text(json.dumps({
-        "mollift-drugs": {"filename": "mollift-drugs.pt", "sha256": "missing"}
-    }))
+    (root / "mollift/models.json").write_text(
+        json.dumps({"mollift-drugs": {"filename": "mollift-drugs.pt", "sha256": "missing"}})
+    )
     with pytest.raises(ValueError, match="Missing/mismatched model"):
         package(root, tmp_path / "release")

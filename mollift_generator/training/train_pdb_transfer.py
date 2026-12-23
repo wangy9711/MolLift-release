@@ -1,4 +1,4 @@
-"""Single-GPU GEOM-Drugs -> PDB-fragment transfer training."""
+"""Adapt a GEOM-Drugs model with PDB fragments and GEOM replay."""
 
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ import argparse
 import copy
 import json
 import math
-import os
-import time
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +13,6 @@ import torch
 from torch.utils.data import DataLoader
 
 from mollift_generator.data.collate import collate_molecules_capped
-from mollift_generator.data.geom_cache import read_records
 from mollift_generator.data.geom_multiconformer_dataset import GEOMMultiConformerDataset
 from mollift_generator.data.pdb_fragment_dataset import (
     PDBDrugsReplayDataset,
@@ -59,35 +56,6 @@ def _loader(dataset, *, batches=None, batch_size=None, workers=0):
         kwargs["persistent_workers"] = False
         kwargs["prefetch_factor"] = 2
     return DataLoader(**kwargs)
-
-
-def _wait_for_training_gpu(max_used_mib: int, poll_seconds: int = 60) -> None:
-    """Gate immediately before model allocation, after CPU data preparation.
-
-    ``CUDA_VISIBLE_DEVICES`` has already selected the physical card, so CUDA device 0 is
-    the intended training card.  Querying through torch avoids fragile physical-index
-    parsing and leaves only a very small interval between gate release and model allocation.
-    """
-    if max_used_mib <= 0:
-        return
-    while True:
-        free_bytes, total_bytes = torch.cuda.mem_get_info(torch.device("cuda:0"))
-        used_mib = (total_bytes - free_bytes) / (1024 ** 2)
-        if used_mib <= max_used_mib:
-            print(
-                f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
-                f"training GPU ready after data preparation: {used_mib:.0f} MiB used; "
-                "allocating model now",
-                flush=True,
-            )
-            return
-        print(
-            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
-            f"data ready; waiting immediately before model allocation: "
-            f"{used_mib:.0f} MiB used > {max_used_mib} MiB",
-            flush=True,
-        )
-        time.sleep(max(1, poll_seconds))
 
 
 @torch.no_grad()
@@ -137,9 +105,7 @@ def _save_transfer_checkpoint(
 def train(config_path: str) -> None:
     cfg = load_config(config_path)
     set_seed(cfg.get("seed", 42))
-    if not torch.cuda.is_available():
-        raise RuntimeError("PDB transfer training requires CUDA")
-    device = torch.device("cuda:0")
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     dcfg, tcfg = cfg["data"], cfg["train"]
     buckets = [(int(item["max_atoms"]), int(item["batch_size"])) for item in tcfg["atom_buckets"]]
 
@@ -177,11 +143,6 @@ def train(config_path: str) -> None:
     pdb_valid_loader = _loader(pdb_valid, batches=valid_batches, workers=workers)
     drugs_valid_loader = _loader(drugs_valid, batch_size=tcfg.get("drugs_valid_batch_size", 16), workers=workers)
 
-    _wait_for_training_gpu(
-        int(tcfg.get("gpu_max_used_mib", 0)),
-        int(tcfg.get("gpu_gate_poll_seconds", 60)),
-    )
-
     checkpoint_dir = Path(tcfg["checkpoint_dir"]); checkpoint_dir.mkdir(parents=True, exist_ok=True)
     log_dir = Path(tcfg["log_dir"]); log_dir.mkdir(parents=True, exist_ok=True)
     run_name = cfg["run_name"]
@@ -214,7 +175,7 @@ def train(config_path: str) -> None:
         ema.load_state_dict(source["ema_state_dict"])
         start_epoch = int(source["epoch"])
         global_step = int(source.get("global_step", scheduler.last_epoch))
-    use_amp = bool(tcfg.get("use_amp", True))
+    use_amp = device.type == "cuda" and bool(tcfg.get("use_amp", True))
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     loss_cfg = loss_config_from_cfg(cfg, for_eval=False)
     grad_clip = float(tcfg.get("grad_clip_norm", 1.0))
@@ -265,7 +226,7 @@ def train(config_path: str) -> None:
         for microbatch, batch in enumerate(train_loader, start=1):
             batch = {key: value.to(device, non_blocking=True) if torch.is_tensor(value) else value for key, value in batch.items()}
             batch_graphs = int(batch["node_mask"].shape[0])
-            with torch.autocast(device_type="cuda", enabled=use_amp):
+            with torch.autocast(device_type=device.type, enabled=use_amp):
                 losses = compute_losses(model, batch, loss_cfg)
             if not torch.isfinite(losses["loss_total"]):
                 optimizer.zero_grad(set_to_none=True); accumulated_graphs = 0; skipped += 1

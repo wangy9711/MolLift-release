@@ -1,35 +1,22 @@
 # Desktop atom annotation
 
-Install the optional desktop dependencies:
+Install the optional graphical dependencies in an environment with a display. To inspect the synthetic peptide projection supplied in this project, run the following commands from the project root.
 
 ```bash
 python -m pip install -e '.[annotator]'
-mollift-annotator --smiles 'CCO' --image /path/to/projection.png --output annotation.json
+smiles=$(python -c 'import json; print(json.load(open("examples/peptide_annotation.json"))["smiles"])')
+mollift-annotator --smiles "$smiles" --image examples/peptide_projection.png --output annotation.json
 ```
 
-Use the exact isomeric SMILES for the molecule. The right panel shows its molecular
-graph and atom indices; the left panel shows the image. Click a visible point and
-its corresponding graph atom, or select an atom first and then click its image
-location. Save the JSON; Load resumes a previous annotation. Invisible atoms may
-remain unannotated or be marked skipped. Do not invent pixel coordinates for them.
+Use the exact isomeric SMILES of the molecule depicted. The right panel shows the graph and atom indices. The left panel shows the image. Click a visible point and its graph atom, or select the atom first and then click its location in the image. Leave occluded atoms unannotated or mark them as skipped. Save the record as JSON. Use **Load** to resume a previous annotation.
 
-Mouse wheel zooms; middle-button drag or Space+left drag pans. Toolbar controls
-provide zoom, fit and 100% for each panel. The tool exports `format_version`,
-`smiles`, image metadata, `num_atoms`, `annotated_mask`, per-atom `annotations`
-and `skipped_atoms`. Each observation records `atom_index`, `symbol` and `pixel`.
+The mouse wheel zooms. Drag with the middle mouse button or hold Space and drag with the left button to pan. The toolbar also offers zoom, fit and 100% views.
+
+The record stores the original image dimensions, the graph, a visibility mask, skipped atoms and observed pixel positions. Each observation records `atom_index`, `symbol` and `pixel`. Image coordinates use the top-left origin. The prediction command reads the JSON without opening the image.
 
 ```bash
-python -m mollift predict --model mollift-peptide \
-  --annotation annotation.json --pipeline GSR --output outputs/annotated
+python -m mollift predict --model mollift-peptide --annotation annotation.json \
+  --pixels-per-angstrom 40 --output outputs/annotated
 ```
 
-Provide `--pixels-per-angstrom` when you know the scale; otherwise the runner
-estimates it from visible bonded atoms. See [calibration limitations](inference.md).
-The image is used for human annotation only; the inference command consumes JSON.
-Do not treat conventional 2D structural formulas as exact orthographic 3D views.
-
-The included `examples/peptide_projection.png` and `peptide_annotation.json`
-were generated with RDKit. They can be used to test JSON loading and the GUI
-without redistributing literature illustrations. Their SMILES is stored in the JSON.
-The original graph/annotation functions are retained; GUI launch requires a display
-and PySide6.
+The supplied synthetic image uses 40 pixels per Å. For other images use the measured scale or rely on the [bond-based estimate](inference.md#pixel-annotations). For the literature cases use the recorded annotations from the data release. No published crop is required for that calculation.

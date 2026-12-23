@@ -1,48 +1,46 @@
 # Installation
 
-Run commands from the repository root, in your existing Python environment.
-PyTorch must be installed with a build supporting your GPU/driver. MolLift does
-not install or reconfigure CUDA drivers.
+Use Python 3.10 or newer. The automated CPU configuration targets Python 3.10.20 on Linux x86-64. A separate macOS arm64 run used Python 3.12.2 and the native PyTorch wheel. Install in a fresh virtual environment and run commands from the checkout containing `pyproject.toml`.
 
 ```bash
-python -m pip install -e '.[refiner,train]'
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-python -m mollift --help
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
 ```
 
-For G or GS only, `pip install -e .` is sufficient. `.[refiner]` installs
-`openbabel-wheel==3.1.1.22`; this is the backend used by the paper's Refiner.
+For Linux CPU use the [reproducible recipe below](#reproduce-the-cpu-inference-checks). On macOS use `python -m pip install -e '.[refiner]'`. For CUDA install the wheel matching the driver from [PyTorch](https://pytorch.org/get-started/locally/) before installing MolLift. Use `--device cpu` for the portable CPU path.
 
-The release was checked using Python 3.10, PyTorch 2.11.0, NumPy 2.2.6,
-RDKit 2025.9.6, Open Babel wheel 3.1.1.22 and PyArrow 24.0.0. Version ranges in
-`pyproject.toml` are installation constraints, not claims that every combination
-has been tested. RDKit upgrades can affect embeddings, atom perception and
-force-field preparation; record the versions when comparing results.
+## Optional dependencies
 
-The optional GUI requires `pip install -e '.[annotator]'` and a desktop display.
-JSON annotation reading does not require Qt. Headless servers can perform all
-inference using annotations prepared on another computer.
+```bash
+python -m pip install -e '.[refiner,train,evaluate,validity]'
+```
+
+| Extra | What it provides |
+|---|---|
+| `refiner` | Open Babel for GSR and GR. The wheel version is 3.1.1.22. The library can report 3.1.0. |
+| `train` | Cache preparation, Parquet and mmCIF readers, reference training |
+| `evaluate` | Graph correspondence and coordinate scoring |
+| `validity` | PoseBusters 0.6.5 for optional local geometry checks |
+| `so3` | e3nn for the QM9-Single SO(3) model |
+| `annotator` | PySide6 Essentials and Pillow for the [desktop tool](annotator.md) |
+| `dev` | Test and build tools, used alongside `refiner,train,evaluate` |
+
+Use PyArrow 24.0.0 for the deposited Parquet manifests. The tests use NumPy 2.2.6 and RDKit 2025.9.6. RDKit versions affect atom ordering and generated structures. The optional SO(3) and GUI paths were checked with e3nn 0.6.0 and PySide6 Essentials 6.12.1.
 
 ## Reproduce the CPU inference checks
 
-The GitHub Actions workflow tests Linux x86-64 with CPython 3.10.20. From the
-repository root, create a clean environment and run the same checks locally:
+The following commands match [the workflow](../.github/workflows/ci.yml) on Linux x86-64. The [constraints](../configs/cpu-ci-constraints.txt) pin direct dependencies, including the CPU wheel of PyTorch. Other platforms need their own native wheels.
 
 ```bash
-python3.10 -m venv .venv
-source .venv/bin/activate
 python -m pip install pip==25.3
 python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
-  -c configs/cpu-ci-constraints.txt -e '.[refiner,dev]'
+  -c configs/cpu-ci-constraints.txt -e '.[refiner,train,evaluate,dev]'
 python -m pip check
 python -m mollift models --check
-CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
-  python -m pytest -q -rs
+python -m pytest -q -rs
 ```
 
-The workflow runs on pushes and pull requests. It verifies the bundled weight
-hashes and runs the four inference pipelines for each released model. The
-small-molecule example uses calibrated coordinates and the peptide example
-uses a partial image annotation. Each check requests two candidates and
-compares the selected SDF structure with the recorded candidate coordinates.
+CI verifies the six checkpoint hashes and runs all four pipelines with each model. It also exercises selection failures, input validation, geometry and stereochemistry, training on small test fixtures, checkpoint resume and paired statistics. A full training run, external datasets, optional geometry dependencies, the desktop UI and GPU execution are outside the CPU test suite.
 
+A wheel installs the Python modules. Model files, configurations and example inputs live beside the source code. When running from another directory, point `MOLLIFT_CHECKPOINT_DIR` at the absolute path to `checkpoints`, or supply `--checkpoint-dir`. A custom model path goes in `--checkpoint`.

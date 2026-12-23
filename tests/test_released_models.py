@@ -1,4 +1,4 @@
-"""Inference tests against the two bundled pretrained checkpoints."""
+"""Inference tests against the six bundled pretrained checkpoints."""
 
 import os
 from pathlib import Path
@@ -7,14 +7,15 @@ import numpy as np
 import pytest
 import torch
 
-from mollift.io import load_input, sha256_file
 from mollift.cli import registry
+from mollift.io import load_input, sha256_file
 from mollift.predict import generate
 from mollift_generator.models.checkpoint import load_model_from_checkpoint
 
 
-@pytest.mark.parametrize("name,example", [("mollift-drugs", "small_molecule"), ("mollift-peptide", "peptide")])
-def test_real_checkpoint_and_candidate_chunking(name, example):
+@pytest.mark.parametrize("name", sorted(registry()))
+def test_real_checkpoint_and_candidate_chunking(name):
+    example = "peptide" if name.startswith("mollift-peptide") else "small_molecule"
     torch.set_num_threads(1)
     root = Path(__file__).resolve().parents[1]
     entry = registry()[name]

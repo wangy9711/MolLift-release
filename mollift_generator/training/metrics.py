@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from mollift_generator.data.proj_mask import pair_mask_from_proj_mask
-from mollift_generator.utils.chirality import chirality_correct  # re-exported; Method A
+from mollift_generator.utils.chirality import chirality_correct  # re-exported
 from mollift_generator.utils.tensor_utils import masked_mean
 
 __all__ = [

@@ -50,8 +50,8 @@ def sample_proj_mask_random_choices(
 ) -> torch.Tensor:
     """Sample one projection-observation ratio independently per graph.
 
-    This is input masking for mixed-ratio training, not neural-network dropout. The
-    selected ratio controls the exact rounded number of observed atoms in each graph.
+    The selected fraction fixes the rounded number of observed atoms. Repeated
+    values act as sampling weights. A zero entry masks the entire molecule.
     """
     choices = tuple(float(ratio) for ratio in ratio_choices)
     if not choices:

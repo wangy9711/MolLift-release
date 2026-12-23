@@ -4,8 +4,8 @@ import argparse
 import hashlib
 import json
 import re
-from pathlib import Path
 import zipfile
+from pathlib import Path
 
 
 def digest(path):
@@ -30,10 +30,21 @@ def package(root: Path, destination: Path):
         checkpoint = root / "checkpoints" / model["filename"]
         if not checkpoint.is_file() or digest(checkpoint) != model["sha256"]:
             raise ValueError(f"Missing/mismatched model: {checkpoint}")
-    allowed_dirs = {"mollift", "mollift_generator", "mollift_solver", "mollift_refiner",
-                    "mollift_annotator", "configs", "docs", "examples", "scripts", "tests", "checkpoints"}
-    allowed_root = {"README.md", "LICENSE", "CITATION.cff",
-                    "pyproject.toml", ".gitignore"}
+    allowed_dirs = {
+        ".github",
+        "mollift",
+        "mollift_generator",
+        "mollift_solver",
+        "mollift_refiner",
+        "mollift_annotator",
+        "configs",
+        "docs",
+        "examples",
+        "scripts",
+        "tests",
+        "checkpoints",
+    }
+    allowed_root = {"README.md", "LICENSE", "CITATION.cff", "pyproject.toml", ".gitignore"}
     released_weights = {Path("checkpoints") / model["filename"] for model in registry.values()}
     source_files = []
     for path in sorted(root.rglob("*")):
@@ -55,13 +66,19 @@ def package(root: Path, destination: Path):
             if private_path.search(path.read_bytes()):
                 raise ValueError(f"Private path in public file: {path}")
     files_manifest = {str(p.relative_to(root)): digest(p) for p in source_files}
-    with zipfile.ZipFile(destination / names[0], "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(destination / names[0], "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in source_files:
             archive.write(path, "MolLift/" + str(path.relative_to(root)))
-    archives = {name: {"sha256": digest(destination / name), "size_bytes": (destination / name).stat().st_size}
-                for name in names[:1]}
-    manifest = {"source_file_count": len(source_files), "source_files_sha256": files_manifest,
-                "models": registry, "archives": archives}
+    archives = {
+        name: {"sha256": digest(destination / name), "size_bytes": (destination / name).stat().st_size}
+        for name in names[:1]
+    }
+    manifest = {
+        "source_file_count": len(source_files),
+        "source_files_sha256": files_manifest,
+        "models": registry,
+        "archives": archives,
+    }
     (destination / names[1]).write_text(json.dumps(manifest, indent=2) + "\n")
     (destination / names[2]).write_text("".join(f"{row['sha256']}  {name}\n" for name, row in archives.items()))
     print(json.dumps({"source_file_count": len(source_files), "archives": archives}, indent=2))

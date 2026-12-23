@@ -56,13 +56,7 @@ def apply_chirality_dropout(
 
 
 def chirality_to_unknown(chirality_feat: torch.Tensor) -> torch.Tensor:
-    """Deterministically downgrade every atom's handedness to the UNKNOWN token.
-
-    Zeros the [cw, ccw] channels and keeps is_stereocenter -- the p=1 limit of
-    ``apply_chirality_dropout``. This puts a Method-B model into its unconditional
-    (handedness-agnostic) regime, so ONE checkpoint can be scored both ways for the
-    2.2 A-vs-B decision: chirality fed (=B) vs not fed (=needs post-hoc Method A).
-    """
+    """Remove handedness but retain the indicator for tetrahedral centers."""
     out = chirality_feat.clone()
     out[..., 0:2] = 0.0
     return out

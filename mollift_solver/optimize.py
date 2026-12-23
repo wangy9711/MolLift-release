@@ -9,12 +9,12 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from mollift_solver.initialize import _resolve_reproj_mask, fill_missing_2d
-from mollift_solver.losses import LossBreakdown
 from mollift_solver import losses as base_losses
+from mollift_solver.geometry import geometry_penalty
+from mollift_solver.initialize import _resolve_reproj_mask
+from mollift_solver.losses import LossBreakdown
 from mollift_solver.projection import Plane2DFrame
 from mollift_solver.types import MoleculeTopology, SolveConfig, SolveResult
-
 
 torsion_loss = base_losses.torsion_loss
 
@@ -118,18 +118,18 @@ def optimize_multi_start(
         raise ValueError("At least one initial conformer is required")
     device, dtype = torch.device(config.device), _get_dtype(config)
     mask = _resolve_reproj_mask(coords_2d, reproj_mask)
-    coords_2d_full = fill_missing_2d(
-        coords_2d, mask, topology.mol, frame, random_seed=config.embed_random_seed_base
-    )
+    # Unobserved rows do not enter the reprojection loss.
+    coords_2d_full = np.where(mask[:, None], coords_2d, 0.0)
     target_2d = torch.as_tensor(coords_2d_full, device=device, dtype=dtype)
     mask_t = torch.as_tensor(mask, device=device, dtype=torch.bool)
     topo = _topology_tensors(topology, device, dtype)
+    penalty = geometry_penalty(topology.mol, device, dtype)
     coords = nn.Parameter(torch.as_tensor(np.stack(inits), device=device, dtype=dtype))
 
     optimizer = torch.optim.Adam([coords], lr=config.lr)
 
     def evaluate(current: torch.Tensor, weights: Tuple[float, ...]) -> LossBreakdown:
-        return total_loss(
+        terms = total_loss(
             current,
             target_2d,
             frame,
@@ -148,6 +148,9 @@ def optimize_multi_start(
             *weights,
             reproj_mask=mask_t,
         )
+        terms.geometry = penalty(current, topo.bond_edges, topo.target_bonds)
+        terms.total = terms.total + terms.geometry
+        return terms
 
     start_count = len(inits)
     best_losses = torch.full((start_count,), float("inf"), device=device, dtype=dtype)
@@ -231,7 +234,7 @@ def optimize_multi_start(
         "tracking_objective_trajectory": histories,
         "returned_terms": {key: getattr(final, key).detach().cpu().tolist()
                            for key in ("total", "reproj", "bond", "angle", "torsion",
-                                       "chirality", "planarity", "clash")},
+                                       "chirality", "planarity", "clash", "geometry")},
     }
     result.diagnostics = diagnostic
     return result

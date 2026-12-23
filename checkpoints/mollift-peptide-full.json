@@ -1,0 +1,17 @@
+{
+  "filename": "mollift-peptide-full.pt",
+  "dataset": "PDB-Pep",
+  "regime": "full",
+  "epoch": 29,
+  "sha256": "047171bb1b11454d886a5605eb8bc5d145aeaceb57ec2726fd14e35b36cec9ea",
+  "source_sha256": "5bc15f270550954150bbba0e55200967ad7d547a8c689753f4ed34bdd0df7549",
+  "size_bytes": 35031646,
+  "model_name": "mollift-peptide-full",
+  "architecture": "ape",
+  "weights": "EMA",
+  "val_loss": 0.14050917709668131,
+  "training_config": "configs/mollift-peptide-full.yaml",
+  "sampling_steps": 50,
+  "seed": 42,
+  "initialized_from": "checkpoints/mollift-drugs-full.pt"
+}

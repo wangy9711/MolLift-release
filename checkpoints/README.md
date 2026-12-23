@@ -1,10 +1,3 @@
-# Pretrained checkpoints
+# Inference weights
 
-`mollift-drugs.pt` and `mollift-peptide.pt` are included in this Git repository
-alongside their identity JSON sidecars. No separate download is required.
-If you move the files, set `MOLLIFT_CHECKPOINT_DIR` to their directory.
-Run `python -m mollift models --check` to verify them.
-
-Do not rename Full, unconstrained PDB-only, latest or QM9 checkpoints to these
-filenames. Named-model inference checks the exact public-file hashes in
-`mollift/models.json`. See [model documentation](../docs/models.md).
+The six files in this directory are the selected EMA weights for the Full and Mixed models on GEOM-QM9, GEOM-Drugs and PDB-Pep. Each JSON file records the corresponding model identity and checksums. Verify them against [the model registry](../mollift/models.json) with `python -m mollift models --check`. The [model guide](../docs/models.md) explains custom paths and optional weights.

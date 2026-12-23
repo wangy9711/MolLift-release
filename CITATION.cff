@@ -2,8 +2,9 @@ cff-version: 1.2.0
 message: "Please cite this software when using MolLift."
 title: "MolLift: molecular conformer recovery from planar observations"
 type: software
-version: 0.1.0
-date-released: 2026-09-27
+version: 2.0
+repository-code: "https://github.com/wangy9711/MolLift-release"
 license: MIT
 authors:
-  - name: Yu Wang
+  - family-names: Wang
+    given-names: Yu

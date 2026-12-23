@@ -109,19 +109,24 @@ def run_solver_stage(generated: GeneratorOutput, config: Optional[SolveConfig] =
         coords_2d_mask=molecule.coords_2d_mask,
         mol=molecule.to_rdkit_mol(),
     )
+    # solve_3d exposes the unconstrained minimum for low-level diagnostics.
+    # The public workflow must use the same eligibility and tie rule as the CLI.
+    from mollift.selected_refinement import choose_solver
+
+    index, flags = choose_solver(molecule, result.candidate_coords_3d, result.candidate_final_losses)
+    if index is None:
+        raise RuntimeError("No eligible Solver candidate")
+    terms = result.diagnostics["returned_terms"]
     return SolverOutput(
         molecule=molecule,
-        coords_3d=result.coords_3d,
-        objective=result.final_loss,
+        coords_3d=result.candidate_coords_3d[index].copy(),
+        objective=float(result.candidate_final_losses[index]),
         diagnostics={
-            "best_start_idx": result.best_start_idx,
-            "loss_reproj": result.loss_reproj,
-            "loss_bond": result.loss_bond,
-            "loss_angle": result.loss_angle,
-            "loss_torsion": result.loss_torsion,
-            "loss_chirality": result.loss_chirality,
-            "loss_planarity": result.loss_planarity,
-            "loss_clash": result.loss_clash,
+            "best_start_idx": index,
+            "solver_stereo_eligible": flags.tolist(),
+            "refiner_solver_candidate_idx": index,
+            "frame": result.frame,
+            **{"loss_" + name: values[index] for name, values in terms.items() if name != "total"},
         },
     )
 
@@ -133,4 +138,18 @@ def run_pipeline(
 ) -> SolverOutput | RefinerOutput:
     """Run Solver followed by optional refinement of its selected candidate."""
     solved = run_solver_stage(generated, solver_config)
-    return solved if refiner is None else refiner.refine(solved)
+    if refiner is None:
+        return solved
+    from mollift_solver.stereo import stereo_report
+
+    result = refiner.refine(solved)
+    # Custom refiners can supply the generic RefinerOutput. For the built-in R
+    # the acceptance flag, energy and residual are also part of the contract.
+    if hasattr(result, "accepted"):
+        residual = result.metadata.get("projection_rmse_after")
+        if (not result.accepted or result.energy is None or not np.isfinite(result.energy)
+                or residual is None or not np.isfinite(residual)):
+            raise RuntimeError("Selected refinement failed")
+    if not stereo_report(solved.molecule.to_rdkit_mol(), result.coords_3d)["all_specified_pass"]:
+        raise RuntimeError("Selected refinement failed the stereochemical check")
+    return result

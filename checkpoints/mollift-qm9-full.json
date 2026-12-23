@@ -1,0 +1,16 @@
+{
+  "filename": "mollift-qm9-full.pt",
+  "dataset": "GEOM-QM9",
+  "regime": "full",
+  "epoch": 109,
+  "sha256": "10766585311880ffa2cd0a4c019e0b674a2f57dad78df7c57196bb611be1eb73",
+  "source_sha256": "58ac53a4650ae129861d5f51efa6a97ca13ee12cd3cf80ac4b72a53edc7a9c36",
+  "size_bytes": 35031034,
+  "model_name": "mollift-qm9-full",
+  "architecture": "ape",
+  "weights": "EMA",
+  "val_loss": 0.20351523676743874,
+  "training_config": "configs/mollift-qm9-full.yaml",
+  "sampling_steps": 50,
+  "seed": 42
+}

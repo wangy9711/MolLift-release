@@ -5,11 +5,9 @@ from __future__ import annotations
 import argparse
 import copy
 import os
-import random
 from functools import partial
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP

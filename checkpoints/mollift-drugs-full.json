@@ -1,0 +1,16 @@
+{
+  "filename": "mollift-drugs-full.pt",
+  "dataset": "GEOM-Drugs",
+  "regime": "full",
+  "epoch": 159,
+  "sha256": "4a23876083ed61f308f160db9bf8752a13c60637b3456b91b44acc5e258a16b9",
+  "source_sha256": "efd0e44bf01bfb7c7fdee821229383f9df77ebc9ec9a3df4f942abe21fa6e3e5",
+  "size_bytes": 35031340,
+  "model_name": "mollift-drugs-full",
+  "architecture": "ape",
+  "weights": "EMA",
+  "val_loss": 0.36018960345860324,
+  "training_config": "configs/mollift-drugs-full.yaml",
+  "sampling_steps": 50,
+  "seed": 42
+}

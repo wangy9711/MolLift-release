@@ -2,6 +2,7 @@
 
 import numpy as np
 import torch
+
 from mollift_generator.data.collate import collate_molecules
 from mollift_generator.data.featurize import featurize_mol, mol_from_smiles
 from mollift_generator.data.projection import synthetic_projection

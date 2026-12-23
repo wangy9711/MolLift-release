@@ -22,6 +22,7 @@ class LossBreakdown:
     chirality: torch.Tensor
     planarity: torch.Tensor
     clash: torch.Tensor
+    geometry: Optional[torch.Tensor] = None
 
 
 def _batched(coords: torch.Tensor) -> tuple[torch.Tensor, bool]:

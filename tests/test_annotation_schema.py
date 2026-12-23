@@ -4,7 +4,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mollift_annotator.export import annotations_to_pixel_array, load_annotation, save_annotation
+from mollift_annotator.export import (
+    annotations_to_pixel_array,
+    load_annotation,
+    save_annotation,
+)
 from mollift_annotator.schema import AnnotationRecord, AtomAnnotation
 
 

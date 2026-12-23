@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+
 pytest.importorskip("openbabel")
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -50,11 +51,7 @@ def test_refiner_preserves_order_projection_and_displacement_gates():
     assert result.molecule is solved.molecule
     assert result.metadata["heavy_rms_displacement"] <= 0.08 + 1e-12
     assert result.metadata["max_atom_displacement"] <= 0.15 + 1e-12
-    assert (
-        result.metadata["projection_rmse_after"]
-        - result.metadata["projection_rmse_before"]
-        <= 0.02 + 1e-12
-    )
+    assert result.metadata["projection_rmse_after"] - result.metadata["projection_rmse_before"] <= 0.02 + 1e-12
     assert result.metadata["max_clash_penetration_after"] <= (
         result.metadata["max_clash_penetration_before"] + config.max_clash_increase + 1e-12
     )
@@ -122,7 +119,7 @@ def test_large_force_field_step_is_backtracked_into_local_trust_region():
     assert result.metadata["max_atom_displacement"] <= 0.01 + 1e-12
 
 
-def test_top_m_candidates_are_refined_and_selected_by_comparable_energy():
+def test_solver_candidates_refined_once_in_objective_order():
     solved = _solved("CCCCO")
     candidates = np.stack(
         [
@@ -142,18 +139,34 @@ def test_top_m_candidates_are_refined_and_selected_by_comparable_energy():
     )
     assert result.accepted
     assert result.metadata["solver_candidates_available"] == 4
-    assert result.metadata["solver_candidates_refined"] == 3
-    assert result.metadata["selected_solver_candidate_idx"] in {0, 1, 2}
-    assert result.metadata["selection"] == "lowest_energy_among_gate_passed"
-    energies = [x["energy"] for x in result.metadata["candidate_summaries"] if x["accepted"]]
-    assert np.isclose(result.energy, min(energies))
+    assert result.metadata["solver_candidates_refined"] == 1
+    assert result.metadata["selected_solver_candidate_idx"] == 1
+    assert result.metadata["selection"] == "stereo_eligible_minimum_solver_objective_then_original_index"
+
+
+def test_batch_refinement_skips_ineligible_starts(monkeypatch):
+    solved = _solved("C[C@H](O)F")
+    good = solved.coords_3d
+    bad = good * np.array([1.0, 1.0, -1.0])
+    refiner = OpenBabelRefiner()
+    refine = refiner.refine
+    calls = []
+
+    def count(item):
+        calls.append(item.diagnostics["refiner_solver_candidate_idx"])
+        return refine(item)
+
+    monkeypatch.setattr(refiner, "refine", count)
+    result = refiner.refine_candidates(solved.molecule, np.stack([bad, good, good]), [0.1, 0.2, 0.2])
+    assert result.accepted and calls == [1]
+    result = refiner.refine_candidates(solved.molecule, np.stack([bad, bad]), [0.1, 0.2])
+    assert not result.accepted and calls == [1]
+    assert np.isnan(result.coords_3d).all()
 
 
 def test_all_candidates_are_refined_without_top_m_prefilter():
     solved = _solved("CCCO")
-    candidates = np.stack(
-        [solved.coords_3d + np.array([0.0, 0.0, 0.01 * i]) for i in range(4)]
-    )
+    candidates = np.stack([solved.coords_3d + np.array([0.0, 0.0, 0.01 * i]) for i in range(4)])
     outputs = OpenBabelRefiner(
         OpenBabelRefinerConfig(hydrogen_steps=1, heavy_steps=0, refine_top_m=1)
     ).refine_all_candidates(
@@ -169,19 +182,13 @@ def test_all_candidates_are_refined_without_top_m_prefilter():
 
 def test_specified_chirality_cannot_be_made_worse():
     solved = _solved("C[C@H](O)F")
-    result = OpenBabelRefiner(
-        OpenBabelRefinerConfig(hydrogen_steps=5, heavy_steps=10)
-    ).refine(solved)
+    result = OpenBabelRefiner(OpenBabelRefinerConfig(hydrogen_steps=5, heavy_steps=10)).refine(solved)
     assert result.accepted
-    assert result.metadata["chirality_violations_after"] <= result.metadata[
-        "chirality_violations_before"
-    ]
+    assert result.metadata["chirality_violations_after"] <= result.metadata["chirality_violations_before"]
 
 
 def test_specified_ez_geometry_is_detected_and_cannot_be_made_worse():
-    trans = np.asarray(
-        [[-1.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, -1.0, 0.0]]
-    )
+    trans = np.asarray([[-1.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, -1.0, 0.0]])
     cis = trans.copy()
     cis[3, 1] = 1.0
     constraints = _specified_ez_bonds("F/C=C/F")
@@ -189,11 +196,7 @@ def test_specified_ez_geometry_is_detected_and_cannot_be_made_worse():
     assert _ez_violations(constraints, trans) == 0
     assert _ez_violations(constraints, cis) == 1
 
-    result = OpenBabelRefiner(
-        OpenBabelRefinerConfig(hydrogen_steps=5, heavy_steps=10)
-    ).refine(_solved("F/C=C/F"))
+    result = OpenBabelRefiner(OpenBabelRefinerConfig(hydrogen_steps=5, heavy_steps=10)).refine(_solved("F/C=C/F"))
     assert result.accepted
     assert result.metadata["specified_ez_bonds"] == 1
-    assert result.metadata["ez_violations_after"] <= result.metadata[
-        "ez_violations_before"
-    ]
+    assert result.metadata["ez_violations_after"] <= result.metadata["ez_violations_before"]

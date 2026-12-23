@@ -9,8 +9,14 @@ logs/
 *.log
 /data/
 *.pt
+!/checkpoints/mollift-drugs-full.pt
 !/checkpoints/mollift-drugs.pt
+!/checkpoints/mollift-peptide-full.pt
 !/checkpoints/mollift-peptide.pt
+!/checkpoints/mollift-qm9-full.pt
+!/checkpoints/mollift-qm9.pt
 *.cpt
 *.safetensors
 .DS_Store
+.venv/
+.ruff_cache/

@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import List, Optional, Union
 
 import numpy as np
-import torch
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from mollift_solver.projection import Plane2DFrame, lift_2d_to_3d_numpy, project_3d_to_2d_numpy
+from mollift_solver.projection import (
+    Plane2DFrame,
+    lift_2d_to_3d_numpy,
+    project_3d_to_2d_numpy,
+)
 from mollift_solver.topology import get_coords_from_mol
 from mollift_solver.types import SolveConfig
 

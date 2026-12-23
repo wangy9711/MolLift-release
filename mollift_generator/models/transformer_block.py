@@ -7,7 +7,12 @@ import math
 import torch
 import torch.nn as nn
 
-from mollift_generator.utils.sparse_graph import flat_segment_ids, pair_mask_for_attention, segment_softmax, segment_sum
+from mollift_generator.utils.sparse_graph import (
+    flat_segment_ids,
+    pair_mask_for_attention,
+    segment_softmax,
+    segment_sum,
+)
 
 
 def modulate_adaln(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:

@@ -1,3 +1,3 @@
 """MolLift public training and inference interfaces."""
 
-__version__ = "0.1.0"
+__version__ = "2.0"

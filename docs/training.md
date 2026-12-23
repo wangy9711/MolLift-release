@@ -1,82 +1,70 @@
-# Data preparation and training
+# Data preparation and reference training
 
-Commands assume the repository root is the working directory. Edit the paths in
-`configs/*.yaml` for your data location. Paths are relative to the working directory,
-not the configuration file. Training settings reproduce the released Mixed designs;
-memory-related batch changes also change the effective training protocol.
+Install `.[train]` in the [project environment](installation.md). All paths below are relative to the checkout. Use the matching software and data versions in the [release record](../README.md#working-with-the-study-data). Verify the package checksums before extraction.
 
-## GEOM-Drugs
+## GEOM inputs
 
-Obtain the trusted GEOM RDKit pickle release from its original distribution:
-[GEOM](https://github.com/learningmatter-mit/geom). Obtain GeoMol's official
-`data/DRUGS/` split files from [GeoMol](https://github.com/PattanaikL/GeoMol).
-These external datasets retain their own distribution terms. They are not included
-in this repository. Required GeoMol files are `splits/split0.npy`,
-`smiles_splits/split0.npy` and `test_smiles_corrected.csv`.
+1. Extract `small-molecule-inputs.zip` into `data/indices`. The index contains split and molecule identifiers, order checks, observation masks and generation settings. Its README describes upstream files and the separate QM9-Single collection.
+2. Obtain `rdkit_folder` from [GEOM](https://doi.org/10.7910/DVN/JNGTDF) for training, replay and the additional perturbation targets. Keep the dataset directories and `summary_qm9.json` and `summary_drugs.json` together.
+3. Obtain each benchmark `test_mols.pkl` from the [DiT-MC archive](https://doi.org/10.5281/zenodo.15489212). Put these original 1,000-molecule files in `data/references/qm9/` and `data/references/drugs/`. The matching rows in `upstream_sha256.csv` are named `test_mols_official_1000.pkl`. No manual editing or filtering is needed.
+
+GEOM reference coordinates and projections come from upstream sources. To verify the official file and the ordered conformer contents on the 998 supported molecules, run the following command. Set `ds=drugs` for the second dataset.
 
 ```bash
-python -m mollift_generator.scripts.precompute_geom_cache \
-  --data-root /path/to/rdkit_folder/drugs --cache-root data/geom_drugs \
-  --dataset-name drugs --max-atoms 181 --max-hop 8 --workers 8
-
-python -m mollift_generator.scripts.import_geomol_splits \
-  --geomol-data /path/to/GeoMol/data --drugs-cache data/geom_drugs \
-  --output-root data/splits
+ds=qm9
+python -m mollift preprocess references --inputs data/indices/$ds \
+  --reference data/references/$ds/test_mols.pkl
 ```
 
-Cache construction is resumable. It creates an initial hash split for processing;
-**importing GeoMol split0 is required before paper-protocol training**. The public
-training entry checks `index.sqlite` split metadata. Molecules, not conformers,
-define split membership. `test` and `test_pool` are never used for training.
-Keep the mapping report, preprocessing summary and failed-record logs with your
-run. The published Drugs cache had 242,077 train and 30,338 valid molecules;
-source versions, RDKit differences and filtering can change a fresh build's counts.
+To recover one indexed view from `workflow_views.csv`, select a `query_id` and its observation fraction. The script aligns the reference atoms to the recorded SMILES, adds hydrogens, recreates the centered rotation and applies the visibility mask. The extra test-pool queries identified in `noise_queries.json` need `--source data/rdkit_folder`.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python -m mollift train --config configs/drugs_mixed.yaml
+python -m mollift preprocess view --inputs data/indices/qm9 \
+  --reference data/references/qm9/test_mols.pkl \
+  --query 'qm9:00599e31574a77d5be3fd8ecf0539a9c51fc014661087f785f02bfac60c2beae:ref=3' \
+  --ratio 0.6 --output outputs/qm9-view.json
 ```
 
-The default is 200 epochs, batch size 32, AdamW peak learning rate 3e-4,
-weight decay 0.01, warmup/cosine schedule and EMA decay 0.999. Each molecule samples
-one conformer per epoch and a projection observation ratio uniformly from
-`[0.3, 0.5, 0.8, 1.0]`. Best checkpoint selection averages the four corresponding
-validation losses. The atom/bond vocabulary remains 72/5. An original worst-case
-batch of 32 at 181 atoms used about 22.2 GiB; measure your environment before a
-long run.
+## Build GEOM caches and train
 
-For multiple GPUs on one machine:
+Upstream GEOM records contain pickled Python objects. Only use trusted, verified files. The converter verifies the dataset summary, reads the indexed paths and checks molecule identity, size and conformer count against `molecules.csv`. It preserves the indexed GeoMol split0 partitions. Each molecule gets a tensor cache and one row in `index.sqlite`. Use a separate output directory for each dataset.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc_per_node=2 \
-  -m mollift train --config configs/drugs_mixed.yaml
+python -m mollift preprocess geom --inputs data/indices/qm9 --source data/rdkit_folder \
+  --trusted-source --split train valid --output data/geom_qm9
+python -m mollift train --config configs/mollift-qm9.yaml
 ```
 
-Batch size is per GPU. Changing world size changes effective batch size and the
-number of optimizer steps. The distributed path uses NCCL; no machine-specific
-NCCL overrides are forced by this release.
+For GEOM-Drugs use `data/indices/drugs`, `data/geom_drugs` and `configs/mollift-drugs.yaml`. Use `configs/mollift-qm9-full.yaml` or `configs/mollift-drugs-full.yaml` for complete-projection training. The default settings assume GPU capacity for the specified batch sizes. Training logs and checkpoints go to `logs/` and `checkpoints/training/`. Use a unique `run_name` per experiment. To resume from a trusted local `_latest.pt`, enable `train.resume` and keep the schedule, world size and batch configuration unchanged.
 
-## Peptide adaptation
+The optional `revision-models.zip` includes `configs/geom-qm9-mixed-drop10.yaml` for GEOM-QM9. Sampling uniformly over the configuration's repeated fraction list gives a probability of 0.10 for zero observations and 0.225 for each positive fraction. A zero mask disables both atom and pair observation features and the projection losses.
 
-The original PDB-derived package is **not publicly distributed**. See
-[the construction overview](pdb_data.md) for background. Training requires a
-private package compatible with the included data loader; these documents do not
-provide a package-format specification.
+## Adapt a GEOM-Drugs model to PDB-Pep
+
+Prepare [the training and validation peptide caches](pdb_data.md) and the indexed GEOM-Drugs training and validation sets. The reference trainer mixes peptide fragments with GEOM-Drugs replay. The replay pool is indexed in `drugs/replay_pool.txt`. The peptide configuration specifies the length curriculum, sampling fraction, batch buckets and retention criterion.
 
 ```bash
-# The Drugs EMA checkpoint is included at checkpoints/mollift-drugs.pt.
-# Set data.pdb_root and data.drugs_cache_root in the config.
-CUDA_VISIBLE_DEVICES=0 python -m mollift train --config configs/peptide_mixed.yaml
+python -m mollift train --config configs/mollift-peptide.yaml
 ```
 
-This trainer uses one GPU, length curriculum, atom-count buckets and graph-count
-gradient accumulation. It runs 30 epochs from the matched Drugs Mixed EMA model,
-with 75% peptide / 25% Drugs replay and a peak learning rate of 3e-5. The primary
-best checkpoint must keep four-ratio Drugs validation within 5% of a fixed
-pre-transfer baseline. The `best_pdb` snapshot ignores retention and is diagnostic;
-use the primary `best` for deployment. The released model came from epoch 20.
+Use `configs/mollift-peptide-full.yaml` for Full training. Each initializes from the matching GEOM-Drugs EMA export. This trainer uses one process. The `_best.pt` checkpoint meets the GEOM-Drugs retention criterion. The `_best_pdb.pt` checkpoint tracks peptide validation alone. The retained model is the one used in the study.
 
-## Logs and continuing a run
+## Export inference weights
 
-Both configurations enable `train.resume`. Rerunning the same command resumes
-from the corresponding latest training checkpoint when present. The public EMA-only
-model assets initialize adaptation; they cannot restore optimizer state. 
+```bash
+python scripts/export_checkpoint.py --source checkpoints/training/mollift-qm9_best.pt \
+  --output outputs/trained-qm9.pt --model-name trained-qm9 --trusted-source
+```
+
+Only export checkpoints that you created or trust. The exporter verifies strict weight loading and the reloaded EMA tensors. Supply the resulting path to `predict --checkpoint`. The named models in this repository are fixed inference exports and contain no training state for resuming optimization.
+
+## QM9-Single inputs
+
+The architecture and stereo controls use the separate [QM9 collection](https://doi.org/10.1038/sdata.2014.22). Extract the original GDB-9 XYZ files into `data/qm9-xyz`. The `index` column in `qm9-single/test.csv` is the source GDB-9 number. For a complete projection of a selected record, run the following command.
+
+```bash
+python -m mollift preprocess single --inputs data/indices/qm9-single --source data/qm9-xyz \
+  --split test --id 11 --output outputs/single.json
+```
+
+Use the resulting JSON with a [QM9-Single checkpoint](models.md#additional-models). The training configurations in the two optional model packages document their settings. The public reference trainer supports GEOM and PDB-Pep. It does not train QM9-Single models.

@@ -1,6 +1,7 @@
 """Generate synthetic RDKit molecules and projection annotations."""
 
 from pathlib import Path
+
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -26,23 +27,39 @@ def create(root: Path):
         mask[:2] = True
         xy = xyz[:, :2].copy()
         xy[~mask] = 0
-        write_json(root / f"{name}.json", {
-            "smiles": smiles, "units": "angstrom", "centering": "provided",
-            "atom_representation": "explicit_h" if explicit else "heavy",
-            "atomic_numbers": [a.GetAtomicNum() for a in mol.GetAtoms()],
-            "coords_2d": xy, "observed_mask": mask,
-        })
+        write_json(
+            root / f"{name}.json",
+            {
+                "smiles": smiles,
+                "units": "angstrom",
+                "centering": "provided",
+                "atom_representation": "explicit_h" if explicit else "heavy",
+                "atomic_numbers": [a.GetAtomicNum() for a in mol.GetAtoms()],
+                "coords_2d": xy,
+                "observed_mask": mask,
+            },
+        )
         if not explicit:
             pixels = xyz[:, :2] * [40, -40] + [400, 300]
-            write_json(root / "peptide_annotation.json", {
-                "format_version": "1.0", "smiles": smiles,
-                "image": {"path": "peptide_projection.png", "width": 800, "height": 600},
-                "num_atoms": len(xyz), "annotated_mask": mask,
-                "annotations": [{"atom_index": i, "symbol": a.GetSymbol(), "pixel": pixels[i]}
-                                for i, a in enumerate(mol.GetAtoms()) if mask[i]],
-                "skipped_atoms": [], "metadata": {"source": "RDKit synthetic demo, not a paper case"},
-            })
+            write_json(
+                root / "peptide_annotation.json",
+                {
+                    "format_version": "1.0",
+                    "smiles": smiles,
+                    "image": {"path": "peptide_projection.png", "width": 800, "height": 600},
+                    "num_atoms": len(xyz),
+                    "annotated_mask": mask,
+                    "annotations": [
+                        {"atom_index": i, "symbol": a.GetSymbol(), "pixel": pixels[i]}
+                        for i, a in enumerate(mol.GetAtoms())
+                        if mask[i]
+                    ],
+                    "skipped_atoms": [],
+                    "metadata": {"source": "RDKit synthetic demo, not a paper case"},
+                },
+            )
             from PIL import Image, ImageDraw
+
             img = Image.new("RGB", (800, 600), "white")
             draw = ImageDraw.Draw(img)
             for bond in mol.GetBonds():
@@ -51,8 +68,8 @@ def create(root: Path):
             for i, (a, point) in enumerate(zip(mol.GetAtoms(), pixels)):
                 x, y = point
                 color = {"O": "#d62728", "N": "#1f77b4"}.get(a.GetSymbol(), "#444444")
-                draw.ellipse((x-5, y-5, x+5, y+5), fill=color)
-                draw.text((x+6, y+4), f"{i}:{a.GetSymbol()}", fill="black")
+                draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=color)
+                draw.text((x + 6, y + 4), f"{i}:{a.GetSymbol()}", fill="black")
             img.save(root / "peptide_projection.png")
 
 

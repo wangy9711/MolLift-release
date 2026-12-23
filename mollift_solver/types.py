@@ -49,6 +49,7 @@ class SolveConfig:
 
     device: str = "cpu"
     dtype: str = "float32"
+    align_starts: bool = False  # True for external, unoriented starts.
 
 
 @dataclass

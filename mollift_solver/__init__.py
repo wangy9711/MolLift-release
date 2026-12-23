@@ -1,6 +1,5 @@
 """MolLift_solver: constrained 2D -> 3D molecular coordinate recovery."""
 
-from mollift_solver.projection import Plane2DFrame
 from mollift_solver.pipeline import (
     GeneratorOutput,
     MoleculeInput,
@@ -10,6 +9,7 @@ from mollift_solver.pipeline import (
     run_pipeline,
     run_solver_stage,
 )
+from mollift_solver.projection import Plane2DFrame
 from mollift_solver.solver import solve_3d
 from mollift_solver.types import SolveConfig, SolveResult
 

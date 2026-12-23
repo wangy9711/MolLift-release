@@ -17,6 +17,11 @@ from rdkit import Chem
 
 from mollift_solver.pipeline import MoleculeInput, SolverOutput
 from mollift_solver.projection import Plane2DFrame, project_3d_to_2d_numpy
+from mollift_solver.stereo import (
+    TetrahedralCheck,
+    double_bond_passing,
+    double_bond_restraints,
+)
 from mollift_solver.topology import build_topology
 
 
@@ -151,79 +156,15 @@ def _clash_metrics(topology, coords: np.ndarray) -> Tuple[int, float]:
     return int(np.count_nonzero(penetration > 1e-8)), float(penetration.max(initial=0.0))
 
 
-def _chirality_violations(topology, coords: np.ndarray) -> int:
-    """Count specified tetrahedral centers whose oriented volume has wrong sign."""
-    violations = 0
-    for (a, center, b, c), expected_sign in zip(
-        topology.chiral_centers, topology.chiral_signs
-    ):
-        va = coords[a] - coords[center]
-        vb = coords[b] - coords[center]
-        vc = coords[c] - coords[center]
-        scale = np.linalg.norm(va) * np.linalg.norm(vb) * np.linalg.norm(vc)
-        signed = float(np.dot(np.cross(va, vb), vc) / max(scale, 1e-12))
-        if float(expected_sign) * signed <= 0.0:
-            violations += 1
-    return violations
-
-
-def _specified_ez_bonds(smiles: str) -> list[tuple[int, int, int, int, float]]:
-    """Return SMILES-specified double-bond stereo as geometric sign constraints.
-
-    Each tuple is ``(left_substituent, left, right, right_substituent,
-    expected_dot_sign)``. After removing the component parallel to the double-bond
-    axis, Z/cis substituent vectors point to the same side (positive dot product),
-    while E/trans vectors point to opposite sides (negative dot product).
-    """
+def _specified_ez_bonds(smiles: str):
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"Invalid SMILES: {smiles!r}")
-    same_side = {Chem.BondStereo.STEREOZ, Chem.BondStereo.STEREOCIS}
-    opposite_side = {Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOTRANS}
-    constraints: list[tuple[int, int, int, int, float]] = []
-    for bond in mol.GetBonds():
-        stereo = bond.GetStereo()
-        if stereo not in same_side | opposite_side:
-            continue
-        stereo_atoms = tuple(int(index) for index in bond.GetStereoAtoms())
-        if len(stereo_atoms) != 2:
-            continue
-        constraints.append(
-            (
-                stereo_atoms[0],
-                bond.GetBeginAtomIdx(),
-                bond.GetEndAtomIdx(),
-                stereo_atoms[1],
-                1.0 if stereo in same_side else -1.0,
-            )
-        )
-    return constraints
+    return double_bond_restraints(mol)
 
 
-def _ez_violations(
-    constraints: list[tuple[int, int, int, int, float]], coords: np.ndarray
-) -> int:
-    """Count specified E/Z bonds whose current 3D substituent sides disagree."""
-    violations = 0
-    for left_sub, left, right, right_sub, expected_sign in constraints:
-        axis = coords[right] - coords[left]
-        axis_norm = float(np.linalg.norm(axis))
-        if axis_norm <= 1e-12:
-            violations += 1
-            continue
-        axis = axis / axis_norm
-        left_vector = coords[left_sub] - coords[left]
-        right_vector = coords[right_sub] - coords[right]
-        left_perp = left_vector - float(np.dot(left_vector, axis)) * axis
-        right_perp = right_vector - float(np.dot(right_vector, axis)) * axis
-        scale = float(np.linalg.norm(left_perp) * np.linalg.norm(right_perp))
-        if scale <= 1e-12:
-            violations += 1
-            continue
-        side_cosine = float(np.dot(left_perp, right_perp) / scale)
-        if expected_sign * side_cosine <= 0.0:
-            violations += 1
-    return violations
+def _ez_violations(constraints, coords: np.ndarray) -> int:
+    return int((~double_bond_passing(constraints, coords)).sum())
 
 
 def _setup_force_field(obmol, config: OpenBabelRefinerConfig, fixed_atom_indices: list[int]):
@@ -293,7 +234,7 @@ class OpenBabelRefiner:
             )
             energy_before = float(force_field.Energy())
 
-            # R0: optimize only appended hydrogens while every heavy atom is fixed.
+            # Optimize only appended hydrogens while every heavy atom is fixed.
             hydrogen_converged = True
             if self.config.hydrogen_steps:
                 force_field.SteepestDescentInitialize(
@@ -305,7 +246,7 @@ class OpenBabelRefiner:
                 force_field.GetCoordinates(obmol)
             energy_after_hydrogen = float(force_field.Energy())
 
-            # Clear R0 constraints explicitly; Open Babel retains them across Setup calls.
+            # Clear fixed-atom constraints explicitly because Open Babel retains them across Setup calls.
             empty_constraints = ob.OBFFConstraints()
             if not force_field.Setup(obmol, empty_constraints):
                 raise RuntimeError(f"{force_field_name}: unconstrained setup failed")
@@ -319,10 +260,13 @@ class OpenBabelRefiner:
                 projection_mask = np.asarray(molecule.coords_2d_mask, dtype=bool)
             projection_before = _projection_rmse(initial, target_2d, projection_mask, frame)
             topology = build_topology(molecule.smiles, mol=molecule.to_rdkit_mol())
-            ez_constraints = _specified_ez_bonds(molecule.smiles)
+            tetrahedral = TetrahedralCheck(topology.mol)
+            ez_constraints = double_bond_restraints(topology.mol)
             clash_count_before, clash_before = _clash_metrics(topology, initial)
-            chirality_before = _chirality_violations(topology, initial)
-            ez_before = _ez_violations(ez_constraints, initial)
+            passed_centers = tetrahedral.passing(initial)
+            passed_bonds = double_bond_passing(ez_constraints, initial)
+            chirality_before = int((~passed_centers).sum())
+            ez_before = int((~passed_bonds).sum())
 
             last_coords = initial.copy()
             last_energy = energy_after_hydrogen
@@ -365,8 +309,8 @@ class OpenBabelRefiner:
                             candidate, target_2d, projection_mask, frame
                         )
                         _, clash_after = _clash_metrics(topology, candidate)
-                        chirality_after = _chirality_violations(topology, candidate)
-                        ez_after = _ez_violations(ez_constraints, candidate)
+                        candidate_centers = tetrahedral.passing(candidate)
+                        candidate_bonds = double_bond_passing(ez_constraints, candidate)
                         checks = (
                             (rms_displacement <= self.config.max_heavy_rms_displacement, "rms_displacement"),
                             (max_displacement <= self.config.max_atom_displacement, "max_atom_displacement"),
@@ -379,8 +323,8 @@ class OpenBabelRefiner:
                                 clash_after - clash_before <= self.config.max_clash_increase,
                                 "clash",
                             ),
-                            (chirality_after <= chirality_before, "chirality"),
-                            (ez_after <= ez_before, "ez_stereo"),
+                            (candidate_centers[passed_centers].all(), "chirality"),
+                            (candidate_bonds[passed_bonds].all(), "ez_stereo"),
                             (
                                 not self.config.require_energy_nonincrease
                                 or candidate_energy <= last_energy + 1e-8,
@@ -400,6 +344,8 @@ class OpenBabelRefiner:
                         rejected_gate = last_failed_gate
                         break
                     last_coords = accepted_candidate
+                    passed_centers = candidate_centers
+                    passed_bonds = candidate_bonds
                     last_energy = float(accepted_energy)
                     accepted_steps += 1
                     accepted_step_scales.append(float(accepted_scale))
@@ -410,16 +356,17 @@ class OpenBabelRefiner:
             displacement = np.linalg.norm(last_coords - initial, axis=1)
             projection_after = _projection_rmse(last_coords, target_2d, projection_mask, frame)
             clash_count_after, clash_after = _clash_metrics(topology, last_coords)
-            chirality_after = _chirality_violations(topology, last_coords)
+            chirality_after = int((~tetrahedral.passing(last_coords)).sum())
             ez_after = _ez_violations(ez_constraints, last_coords)
+            stereo_ok = chirality_after == 0 and ez_after == 0
             status = "refined" if accepted_steps else "hydrogen_only"
             return RefinerResult(
                 molecule=molecule,
                 coords_3d=last_coords,
                 energy=last_energy,
-                accepted=True,
-                status=status,
-                failure_reason=None,
+                accepted=stereo_ok,
+                status=status if stereo_ok else "stereochemistry_failed",
+                failure_reason=None if stereo_ok else "Specified stereochemistry unresolved or incorrect",
                 metadata={
                     "backend": "openbabel",
                     "openbabel_version": str(ob.OBReleaseVersion()),
@@ -442,6 +389,7 @@ class OpenBabelRefiner:
                     "clash_count_after": clash_count_after,
                     "max_clash_penetration_before": clash_before,
                     "max_clash_penetration_after": clash_after,
+                    "specified_tetrahedral_centers": len(passed_centers),
                     "chirality_violations_before": chirality_before,
                     "chirality_violations_after": chirality_after,
                     "specified_ez_bonds": len(ez_constraints),
@@ -509,118 +457,39 @@ class OpenBabelRefiner:
         candidate_objectives: np.ndarray,
         diagnostics: Optional[dict[str, Any]] = None,
     ) -> RefinerResult:
-        """Refine top-M candidates without adding a candidate axis to Solver types."""
-        candidates = candidate_coords_3d
-        objectives = candidate_objectives
-        candidates = np.asarray(candidates, dtype=np.float64)
-        objectives = np.asarray(objectives, dtype=np.float64)
-        n_heavy = len(molecule.atomic_numbers)
-        if (
-            candidates.ndim != 3
-            or candidates.shape[1:] != (n_heavy, 3)
-            or objectives.shape != (candidates.shape[0],)
-        ):
-            placeholder = SolverOutput(
-                molecule, np.zeros((n_heavy, 3)), float("inf"), diagnostics or {}
-            )
-            return self._failure(
-                placeholder,
-                "Invalid candidate_coords_3d/candidate_objectives shapes",
-                perf_counter(),
-            )
+        """Refine at most one Solver output, selected by stereo eligibility and objective."""
+        from mollift.selected_refinement import choose_solver, stereo_mask
 
-        finite = np.isfinite(objectives) & np.isfinite(candidates).all(axis=(1, 2))
-        ranked = np.flatnonzero(finite)
-        ranked = ranked[np.argsort(objectives[ranked], kind="stable")]
-        ranked = ranked[: self.config.refine_top_m]
-        if len(ranked) == 0:
-            placeholder = SolverOutput(molecule, np.zeros((n_heavy, 3)), float("inf"), diagnostics or {})
-            return self._failure(placeholder, "No finite Solver candidate to refine", perf_counter())
-
-        outputs = []
-        for candidate_idx in ranked.tolist():
-            candidate_diagnostics = dict(diagnostics or {})
-            candidate_diagnostics["refiner_solver_candidate_idx"] = int(candidate_idx)
-            candidate_output = SolverOutput(
-                molecule=molecule,
-                coords_3d=candidates[candidate_idx],
-                objective=float(objectives[candidate_idx]),
-                diagnostics=candidate_diagnostics,
-            )
-            outputs.append((candidate_idx, self._refine_one(candidate_output)))
-
-        accepted = [(idx, output) for idx, output in outputs if output.accepted]
-        if not accepted:
-            first_reason = outputs[0][1].failure_reason or "all candidates rejected"
-            result = self._failure(
-                SolverOutput(
-                    molecule, candidates[ranked[0]], float(objectives[ranked[0]]), diagnostics or {}
-                ),
-                f"All top-{len(outputs)} candidates failed: {first_reason}",
-                perf_counter(),
-            )
-            summaries = [
-                {
-                    "solver_candidate_idx": idx,
-                    "solver_objective": float(objectives[idx]),
-                    "accepted": output.accepted,
-                    "status": output.status,
-                    "failure_reason": output.failure_reason,
-                }
-                for idx, output in outputs
-            ]
-            return RefinerResult(
-                molecule=result.molecule,
-                coords_3d=result.coords_3d,
-                energy=result.energy,
-                accepted=result.accepted,
-                status=result.status,
-                failure_reason=result.failure_reason,
-                metadata={**result.metadata, "candidate_summaries": summaries},
-            )
-
-        # A molecule should parameterize consistently across candidates. Refuse
-        # cross-force-field energy comparisons if an unexpected mismatch occurs.
-        force_fields = {str(output.metadata.get("force_field")) for _, output in accepted}
-        units = {str(output.metadata.get("energy_unit")) for _, output in accepted}
-        if len(force_fields) != 1 or len(units) != 1:
-            return self._failure(
-                SolverOutput(molecule, candidates[ranked[0]], float(objectives[ranked[0]]), diagnostics or {}),
-                "Accepted candidates used different force fields or energy units",
-                perf_counter(),
-            )
-        selected_idx, selected = min(
-            accepted,
-            key=lambda item: float(item[1].energy) if item[1].energy is not None else float("inf"),
+        started = perf_counter()
+        coords = np.asarray(candidate_coords_3d, dtype=np.float64)
+        scores = np.asarray(candidate_objectives, dtype=np.float64)
+        index, _ = choose_solver(molecule, coords, scores)
+        unavailable = np.full((len(molecule.atomic_numbers), 3), np.nan)
+        if index is None:
+            empty = SolverOutput(molecule, unavailable, float("inf"), diagnostics or {})
+            return self._failure(empty, "No eligible Solver candidate", started)
+        info = dict(diagnostics or {}, refiner_solver_candidate_idx=index)
+        item = SolverOutput(molecule, coords[index].copy(), float(scores[index]), info)
+        result = self.refine(item)
+        residual = result.metadata.get("projection_rmse_after")
+        passed = bool(
+            result.accepted
+            and result.energy is not None and np.isfinite(result.energy)
+            and residual is not None and np.isfinite(residual)
+            and stereo_mask(molecule, [result.coords_3d])[0]
         )
-        summaries = [
-            {
-                "solver_candidate_idx": idx,
-                "solver_objective": float(objectives[idx]),
-                "accepted": output.accepted,
-                "status": output.status,
-                "failure_reason": output.failure_reason,
-                "energy": output.energy,
-                "force_field": output.metadata.get("force_field"),
-                "energy_unit": output.metadata.get("energy_unit"),
-                "heavy_rms_displacement": output.metadata.get("heavy_rms_displacement"),
-                "projection_rmse_after": output.metadata.get("projection_rmse_after"),
-            }
-            for idx, output in outputs
-        ]
         return RefinerResult(
-            molecule=selected.molecule,
-            coords_3d=selected.coords_3d,
-            energy=selected.energy,
-            accepted=True,
-            status=selected.status,
-            failure_reason=None,
+            molecule=molecule,
+            coords_3d=result.coords_3d if passed else unavailable,
+            energy=result.energy,
+            accepted=passed,
+            status=result.status if passed else "failed",
+            failure_reason=None if passed else result.failure_reason or "Failed final check",
             metadata={
-                **selected.metadata,
-                "selection": "lowest_energy_among_gate_passed",
-                "selected_solver_candidate_idx": int(selected_idx),
-                "solver_candidates_available": int(len(candidates)),
-                "solver_candidates_refined": int(len(outputs)),
-                "candidate_summaries": summaries,
+                **result.metadata,
+                "selection": "stereo_eligible_minimum_solver_objective_then_original_index",
+                "selected_solver_candidate_idx": int(index),
+                "solver_candidates_available": len(coords),
+                "solver_candidates_refined": 1,
             },
         )

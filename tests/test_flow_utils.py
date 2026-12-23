@@ -67,9 +67,7 @@ def test_kabsch_gpu_matches_numpy():
 
     aligned_np = kabsch_align_batch_numpy(source, target, node_mask)
     if torch.cuda.is_available():
-        aligned_gpu = kabsch_align_batch_gpu(
-            source.cuda(), target.cuda(), node_mask.cuda()
-        ).cpu()
+        aligned_gpu = kabsch_align_batch_gpu(source.cuda(), target.cuda(), node_mask.cuda()).cpu()
         err = ((aligned_gpu - aligned_np) ** 2).sum().sqrt()
         assert err < 1e-4
 

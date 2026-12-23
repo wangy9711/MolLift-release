@@ -9,6 +9,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdForceFieldHelpers
 
+from mollift_solver.stereo import tetrahedral_restraints
 from mollift_solver.types import MoleculeTopology
 
 # Fallback ideal bond lengths (Angstrom)
@@ -222,40 +223,6 @@ def _collect_torsions(
     return quads, np.asarray(params_out, dtype=np.float64).reshape(-1, 3)
 
 
-def _embed_reference_coords(mol: Chem.Mol) -> np.ndarray | None:
-    mol_h = Chem.AddHs(Chem.Mol(mol))
-    params = AllChem.ETKDGv3()
-    params.randomSeed = 0xC0FFEE
-    if AllChem.EmbedMolecule(mol_h, params) != 0:
-        return None
-    conf = mol_h.GetConformer()
-    return np.asarray([list(conf.GetAtomPosition(i)) for i in range(mol.GetNumAtoms())])
-
-
-def _collect_chirality(mol: Chem.Mol) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray]:
-    """Use an isomeric-SMILES-consistent embed to define heavy-atom handedness signs."""
-    Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
-    ref = _embed_reference_coords(mol)
-    if ref is None:
-        return [], np.empty(0, dtype=np.float64)
-    centers: List[Tuple[int, int, int, int]] = []
-    signs: List[float] = []
-    for atom in mol.GetAtoms():
-        if atom.GetChiralTag() == Chem.rdchem.ChiralType.CHI_UNSPECIFIED:
-            continue
-        neighbors = sorted(n.GetIdx() for n in atom.GetNeighbors())
-        if len(neighbors) < 3:
-            continue
-        a, b, c = neighbors[:3]
-        center = atom.GetIdx()
-        volume = np.dot(np.cross(ref[a] - ref[center], ref[b] - ref[center]), ref[c] - ref[center])
-        if abs(volume) < 1e-8:
-            continue
-        centers.append((a, center, b, c))
-        signs.append(1.0 if volume > 0 else -1.0)
-    return centers, np.asarray(signs, dtype=np.float64)
-
-
 def _collect_planar_groups(mol: Chem.Mol) -> List[Tuple[int, ...]]:
     groups: set[Tuple[int, ...]] = set()
     for ring in mol.GetRingInfo().AtomRings():
@@ -308,7 +275,7 @@ def build_topology(
     # use_embed_reference_angles is retained for compatibility; targets use force-field typing.
     target_angles = np.array(angle_targets_list, dtype=np.float64)
     torsion_quads, torsion_params = _collect_torsions(mol, mmff_props, ff_mol)
-    chiral_centers, chiral_signs = _collect_chirality(mol)
+    chiral_centers, chiral_signs = tetrahedral_restraints(mol)
     planar_groups = _collect_planar_groups(mol)
     nonbonded_pairs, clash_distances = _collect_clashes(mol)
 

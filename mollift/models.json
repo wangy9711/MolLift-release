@@ -1,14 +1,56 @@
 {
   "mollift-drugs": {
-    "filename": "mollift-drugs.pt", "dataset": "GEOM-Drugs", "regime": "mixed", "epoch": 197,
+    "filename": "mollift-drugs.pt",
+    "dataset": "GEOM-Drugs",
+    "regime": "mixed",
+    "epoch": 197,
     "sha256": "cc03ad30e0fe97fa497c399a8bc667b11f6ede0c385d97cba606bd72603a26d6",
     "source_sha256": "99282ef65a1ecc69bbb50dcc889d994c0e223174fb0abb8ea8809153f1d20aa6",
     "size_bytes": 35030639
   },
+  "mollift-drugs-full": {
+    "filename": "mollift-drugs-full.pt",
+    "dataset": "GEOM-Drugs",
+    "regime": "full",
+    "epoch": 159,
+    "sha256": "4a23876083ed61f308f160db9bf8752a13c60637b3456b91b44acc5e258a16b9",
+    "source_sha256": "efd0e44bf01bfb7c7fdee821229383f9df77ebc9ec9a3df4f942abe21fa6e3e5",
+    "size_bytes": 35031340
+  },
+  "mollift-qm9": {
+    "filename": "mollift-qm9.pt",
+    "dataset": "GEOM-QM9",
+    "regime": "mixed",
+    "epoch": 198,
+    "sha256": "9e734bb73aded607e7b0e7bc0181688836d7fcde5764426fb910391949636145",
+    "source_sha256": "f8ea102b352fe7df868c9cb2adaf521fe60b471157ecd6d17a5c7f9dd130563e",
+    "size_bytes": 35030269
+  },
+  "mollift-qm9-full": {
+    "filename": "mollift-qm9-full.pt",
+    "dataset": "GEOM-QM9",
+    "regime": "full",
+    "epoch": 109,
+    "sha256": "10766585311880ffa2cd0a4c019e0b674a2f57dad78df7c57196bb611be1eb73",
+    "source_sha256": "58ac53a4650ae129861d5f51efa6a97ca13ee12cd3cf80ac4b72a53edc7a9c36",
+    "size_bytes": 35031034
+  },
   "mollift-peptide": {
-    "filename": "mollift-peptide.pt", "dataset": "PDB peptide fragments", "regime": "mixed", "epoch": 20,
+    "filename": "mollift-peptide.pt",
+    "dataset": "PDB-Pep",
+    "regime": "mixed",
+    "epoch": 20,
     "sha256": "9a283bca74884962080e99cce3c2c2e50af42cbd1f6ddbf3e94c81dcf13e5136",
     "source_sha256": "a0c4892e39e1997e9cbd8029683f0d3436f728ad8abb9acec6ba1959bcaba6fa",
     "size_bytes": 35023969
+  },
+  "mollift-peptide-full": {
+    "filename": "mollift-peptide-full.pt",
+    "dataset": "PDB-Pep",
+    "regime": "full",
+    "epoch": 29,
+    "sha256": "047171bb1b11454d886a5605eb8bc5d145aeaceb57ec2726fd14e35b36cec9ea",
+    "source_sha256": "5bc15f270550954150bbba0e55200967ad7d547a8c689753f4ed34bdd0df7549",
+    "size_bytes": 35031646
   }
 }

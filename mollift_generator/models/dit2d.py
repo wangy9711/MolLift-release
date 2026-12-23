@@ -59,7 +59,7 @@ class Mol2D3DFlow(nn.Module):
         self.graph_encoder = GraphEncoder(atom_feature_dim, bond_feature_dim, hidden_dim)
         self.projection_encoder = ProjectionEncoder(hidden_dim)
         if use_chirality:
-            # Method B: per-atom target-chirality conditioning ([cw, ccw, is_stereocenter]).
+            # Per-atom target-chirality conditioning ([cw, ccw, is_stereocenter]).
             # Zero-init the output so a fresh chirality model starts identical to the base
             # (unconditional) model and learns to use the signal gradually.
             self.chirality_encoder = nn.Sequential(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import random
 from collections import OrderedDict
 from pathlib import Path
@@ -14,6 +13,25 @@ import torch
 from torch.utils.data import Dataset, Sampler
 
 from mollift_generator.data.projection import synthetic_projection
+
+
+def load_shard(root: Path, relative: str, *, derived=False) -> list[dict]:
+    """Load tensor/NumPy shards with an explicit dtype allowlist."""
+    name = Path(relative).relative_to("fragments")
+    if ".." in name.parts or name.suffix != ".pt":
+        raise ValueError(f"Invalid peptide shard path: {relative}")
+    folder = root / ("derived_cache/graph_v1" if derived else "fragments")
+    path = (folder / name).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise ValueError(f"Shard is outside the peptide data folder: {relative}")
+    if not path.is_file() and derived:
+        raise FileNotFoundError("Build the peptide graph cache first. See docs/pdb_data.md.")
+    from numpy._core.multiarray import _reconstruct
+    allowed = [_reconstruct, np.ndarray, np.dtype] + [
+        type(np.dtype(t)) for t in ("f4", "f8", "i1", "i2", "i4", "i8", "u1", "u2", "?")
+    ]
+    with torch.serialization.safe_globals(allowed):
+        return torch.load(path, map_location="cpu", weights_only=True)
 
 
 class PDBFragmentDataset(Dataset):
@@ -78,10 +96,7 @@ class PDBFragmentDataset(Dataset):
             value = cache.pop(key)
             cache[key] = value
             return value
-        path = self.root / relative
-        if derived:
-            path = self.root / "derived_cache" / "graph_v1" / Path(relative).relative_to("fragments")
-        value = torch.load(path, map_location="cpu", weights_only=False)
+        value = load_shard(self.root, relative, derived=derived)
         cache[key] = value
         while len(cache) > self.shard_cache_size:
             cache.popitem(last=False)

@@ -1,110 +1,76 @@
-# Inference inputs and outputs
+# Inference
 
-## Calibrated coordinates
+Run commands from the project root after [installation](installation.md). `python -m mollift predict --help` lists the options. Supply one molecular graph and either calibrated coordinates (`--input`) or recorded clicks (`--annotation`). Inference never uses the reference structure.
 
-The JSON schema requires a SMILES, its modeled atom numbers in order, coordinates
-in angstroms and an observation mask. Atom indices are zero-based. For `heavy`,
-use RDKit `MolFromSmiles(smiles)` order. For `explicit_h`, use
-`Chem.AddHs(Chem.MolFromSmiles(smiles))` order (hydrogens are appended). The exact
-SMILES spelling matters for row order; do not canonicalize it without remapping.
+## Calibrated input
 
-```json
-{
-  "smiles": "CCO",
-  "units": "angstrom",
-  "atom_representation": "heavy",
-  "atomic_numbers": [6, 6, 8],
-  "coords_2d": [[-0.8, 0.0], [0.5, 0.3], [null, null]],
-  "observed_mask": [true, true, false],
-  "centering": "provided"
-}
-```
+The two [example JSON files](../examples/README.md) illustrate both atom representations. All atom indices start at zero.
 
-The above coordinates illustrate the schema, not an experimental reference.
-Hidden rows are always zeroed before featurization. At least one atom must be
-observed; disconnected mixtures and non-finite observed coordinates are rejected.
-This interface is for conditioned reconstruction, not an unconditioned benchmark.
+| Field | Meaning |
+|---|---|
+| `smiles` | Isomeric SMILES of one connected molecule. Retain its order and stereochemical tags. |
+| `units` | `angstrom` |
+| `atom_representation` | `heavy` uses the atoms of `Chem.MolFromSmiles(smiles)`. `explicit_h` uses `Chem.AddHs` on that molecule. |
+| `atomic_numbers` | Atomic numbers in precisely that atom order, including any added H atoms. |
+| `coords_2d` | An N × 2 array with one x,y pair per modeled atom. Missing rows are zeroed internally. |
+| `observed_mask` | An N-element array of JSON booleans. Only `true` rows provide observations. |
+| `centering` | `provided` preserves the supplied origin. `observed` subtracts the mean over visible atoms. |
 
-`centering: provided` preserves a supplied calibrated origin. `centering: observed`
-subtracts the visible-atom centroid. Synthetic training centers the entire molecule
-before hiding coordinates, whereas image annotation uses the observed centroid;
-these are different protocols. Partial-image centering can introduce a distribution
-shift. No target structure is used to determine scale or origin at inference.
+Canonicalizing a SMILES can change atom order. Remap all arrays together when reordering. Matching elements alone cannot detect an exchange of two atoms of the same element. Specify stereochemistry in the graph when known. The Solver and Refiner screen the configurations specified there.
+
+For GEOM-style inputs, include projected H atoms where observed. Peptide and literature inputs use heavy atoms. If the original centered projection is available, choose `provided`, including when some rows have since been masked. For calibrated measurements without an origin, choose `observed`.
 
 ## Pixel annotations
 
+The [annotator](annotator.md) exports image-space measurements. The loader subtracts the visible centroid, reverses the image y-axis and divides by the pixel scale. With a known scale, pass `--pixels-per-angstrom`. Otherwise the estimated scale is the median of the ratios of pixel separation to target bond length over visible bonded pairs. Foreshortening can bias this estimate. Provide a known scale when no bonded pair is visible.
+
 ```bash
-python -m mollift predict --model mollift-peptide \
-  --annotation annotation.json --pipeline GSR --output outputs/my_peptide
+python -m mollift preprocess annotation --annotation examples/peptide_annotation.json \
+  --pixels-per-angstrom 40 --output outputs/calibrated.json
+python -m mollift predict --model mollift-peptide --input outputs/calibrated.json \
+  --output outputs/peptide-calibrated
 ```
 
-The annotation schema is documented by the annotator and includes SMILES atom indices.
-Pixel y is flipped and visible coordinates are centered. With
-`--pixels-per-angstrom VALUE`, the supplied scale is used. Otherwise, the median
-of observed bonded-pair pixel distances divided by topology-derived target bond
-lengths estimates the scale. Auto-calibration needs at least one observed bond;
-projected bond lengths may be foreshortened, so this estimate is approximate.
-The raw image and a crystal/SDF reference are not required to run an annotation JSON.
+The same conversion runs inside `predict --annotation`. Pixel positions should come from a spatial depiction of a conformation. A conventional flat connectivity diagram lacks the required view information.
 
-## Processing settings
+## Sampling and selection
 
-G uses the released EMA model, graph-harmonic initial noise and 50 Euler steps.
-The default is K=10. Candidate i uses seed+i; candidate chunking changes only batch
-size (floating-point differences may remain). This seed convention is public and
-deterministic but is not the historical query-ID hashing used in benchmark queues.
+The defaults are `--pipeline GSR --samples 10 --steps 50 --seed 42 --solver-steps 600`. Use `--device cpu` or `--device cuda:0` for the Generator and `--solver-device cpu` for the Solver. The Refiner runs on the CPU. Reduce `--batch-size` to lower the Generator's peak memory use.
 
-Current method applies a global z reflection when all checked, four-neighbor declared
-tetrahedral centers are inverted. It does not repair local stereochemical errors;
-implicit-H centers without four modeled neighbors are not handled by that check.
-The run records the correction decisions. Supplied stereochemistry and local
-geometry still require scientific assessment, especially on out-of-domain inputs.
-
-The Solver (S) uses Adam, learning rate 0.035, 600 steps,
-first 30% at 0.1 times the reprojection weight, full-objective best-state tracking,
-stage-reset patience and at least 30 full-weight steps. Weights are
-projection/bond/angle/torsion/chirality/planarity/clash =
-20/10/5/0.15/5/10/2. No extra mirror candidates are added. `--solver-steps` is
-available for diagnostics; changing it changes the protocol.
-
-R uses Open Babel MMFF94s with UFF fallback: 50 hydrogen-relaxation steps, up to
-five coordinate-update steps, maximum heavy-atom RMS displacement 0.05 Å, maximum
-modeled-atom displacement 0.15 Å and maximum component projection-RMSE increase
-0.03 Å. Clash, specified stereo and energy acceptance checks are also enforced.
-Hydrogens added internally for heavy-only force-field calculations are not returned.
-All K candidates are processed; no top-M prefilter is used.
-
-The G output is the first sample. GS selects the smallest final Solver objective.
-GR/GSR first keep accepted candidates whose observed **component** projection RMSE
-is within **0.10 Å of the eligible minimum**, then select minimum energy within
-the highest-priority available force-field group (MMFF94s, MMFF94, UFF). This is
-a relative window, not an absolute error bound. No reference coordinates or RMSD
-enter this function. No valid candidate means an explicit failed run, not a silent
-fallback or extra sampling.
-
-## Output contract
-
-| File | Content |
+| Pipeline | How the output is chosen |
 |---|---|
-| `selected.sdf` | Reference-free selected structure in the observation frame |
-| `generator.sdf` | All finite G candidates with original candidate indices |
-| `solver.sdf` | GS candidates, when S is enabled |
-| `refined.sdf` | Accepted refined candidates, when R is enabled |
-| `candidates.npz` | Full arrays for each executed stage; failed candidate slots remain NaN |
-| `input.json` | Normalized, masked observation and authoritative atom order |
-| `model_config.json` | Model settings loaded from the checkpoint |
-| `run.json` | Hash, seeds, versions, settings, timings, errors, energy and selection diagnostics |
-| `solver_diagnostics.json` | Solver trajectories and returned-state information, when S is enabled |
+| `G` | Return the first draw, with stereo diagnostics. Use `--no-projection` with this pipeline to mask every atom. |
+| `GS` | Optimize every draw and choose the eligible one with minimum Solver objective. Break ties by original index. |
+| `GSR` | Use the GS choice, refine it once and check the result. This is the default. |
+| `GR` | Refine each draw without the Solver. Among accepted results within 0.10 Å of the best per-component projection RMSE, prefer MMFF94s, then MMFF94, then UFF. Minimize energy within that force field. |
 
-No GT-aligned output is written. `run.json` uses null for unavailable/non-finite
-metrics; NPZ preserves failed slots. Component projection RMSE averages squared
-error over both xy components and visible atoms. Vector RMSE is sqrt(2) times this
-value; do not interchange the two when reproducing the selection tolerance.
+The Solver uses the Generator coordinates directly in the observation frame. A single Adam run for each start balances the observed x,y coordinates against geometric and stereochemical restraints. The default schedule allows up to 600 steps. It reduces the projection weight for the first 180 steps. At every step the Solver evaluates the full-weight objective and retains its lowest value for each start. The terms include bond lengths, angles, torsions, planarity, nonbonded separation, tetrahedral orientation, double-bond orientation and graph-derived distance bounds. See [weights and schedule](../mollift_solver/types.py) and [geometric penalties](../mollift_solver/geometry.py).
 
-Stage arrays in `candidates.npz` are named `G`, `GS`, `GR` or `GSR`, according to
-the selected pipeline. `run.json` records the Refiner duration as `timing_seconds.R`.
+The program checks the retained geometries once the optimization ends. Solver selection requires finite coordinates and objective, resolved specified tetrahedral centers and agreement with the specified double-bond configurations. After refinement, the program checks the force-field result and stereochemistry again. If refinement fails, GSR reports failure without switching to another candidate. Unusual bond angles or short contacts can remain in a returned geometry.
 
-The output directory must not already exist. This prevents accidental overwriting
-of completed scientific results. After inspecting a failed run, retry in a new
-directory. To select a GPU, use `CUDA_VISIBLE_DEVICES=1` and `--device cuda:0`;
-the CUDA index is relative to the visible devices. Several independent commands
-may run concurrently, each with its own output directory.
+Random draws normally use consecutive seeds beginning at `--seed`. For a literature target, use `--sample-id` with its PDB ID to recover the archived seed sequence. The random stream, matrix decompositions and arithmetic can vary by hardware, software and batching. Use the [prediction archives](evaluation.md) for numerical comparisons to specific draws.
+
+## Use previously generated starts
+
+The `solve` command skips the neural network. Supply a numeric batch of shape (K, N, 3) in Å as a NumPy NPZ file. Each conformer must use the same graph and atom order as the calibrated input. To rerun the Solver and Refiner on an existing prediction, use its exported input and the `G` array.
+
+```bash
+python -m mollift solve --input outputs/molecule/input.json \
+  --starts outputs/molecule/candidates.npz --array G --output outputs/solved
+```
+
+The default keeps the input orientation. For graph-only conformers with an arbitrary orientation, add `--align-starts`. This estimates a rigid orientation from the projection before optimization. For a partial projection, RDKit supplies provisional coordinates for missing rows during orientation. Only observed atoms contribute to the projection loss. Skip this option for MolLift draws or previously oriented conformers.
+
+Use `--samples K` to take the first K stored entries and `--pipeline GS` to stop after Solver selection. The default uses all entries and runs GSR. Invalid entries containing NaN or infinity retain their positions without being replaced. If no finite start exists the command fails. When available in the NPZ, the software compares `smiles`, `atomic_numbers`, `coords_2d` and `observed_mask` with the input JSON.
+
+In Python, `mollift_solver.run_solver_stage` selects an eligible output from a `GeneratorOutput`. Use `run_pipeline` with an `OpenBabelRefiner` to refine that choice. The lower-level `solve_3d` exposes all per-start minima and their objectives. Its `best_start_idx` is the unconstrained objective minimum, which may fail the final checks. Use `choose_solver` or `refine_selected` from `mollift.selected_refinement` for screened selection.
+
+## Outputs
+
+- `run.json` records software versions, timing, selection and stereo diagnostics. The prediction command logs the seeds, generation device and checkpoint hash. The `solve` command logs the starts file hash and array name. Indices in files start at zero. The console prints both the one-based candidate number and its zero-based index.
+- `candidates.npz` stores the candidate arrays by stage. The starts key is `G` for generation and `initial` for `solve`. An unrefined slot in GSR has nonfinite coordinates. At most one GSR slot has finite coordinates.
+- `generator.sdf` and `solver.sdf` contain the finite geometries for the stages that ran. The `candidate_index` property preserves the original index.
+- `selected.sdf` is written only on success. V3000 files retain eight decimal places and are read back to verify coordinate precision. The program also checks the selected stereochemistry after reading back GS, GR and GSR outputs. Use the NPZ arrays for full-precision comparisons.
+- `solver_diagnostics.json` contains the actual number of steps, per-start objective trajectories, retained steps and individual loss terms.
+
+An oracle best-of-10 error requires the target coordinates. It is calculated separately during evaluation.

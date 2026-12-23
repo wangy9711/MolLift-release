@@ -1,17 +1,14 @@
-# Synthetic examples
+# Interface examples
 
-These files were generated using RDKit ETKDG/MMFF with seed 42. They demonstrate
-the public interface; they are not paper benchmark cases or evidence of accuracy.
-No private peptide data or literature images are included.
+These synthetic inputs illustrate the prediction interface. They were generated with RDKit ETKDG and MMFF using seed 42. They contain no experimental or published image data.
 
-- `small_molecule.json`: explicit-H ethyl benzoate with partial calibrated projection.
-- `peptide.json`: capped five-residue peptide, heavy-only, with partial calibrated projection.
-- `peptide_annotation.json`: visible pixels for the same synthetic peptide.
-- `peptide_projection.png`: a synthetic projection image with atom indices.
+| File | Content |
+|---|---|
+| `small_molecule.json` | Ethyl benzoate with explicit H atoms and a partial projection |
+| `peptide.json` | Capped five-residue peptide, heavy atoms only, with a partial projection |
+| `peptide_annotation.json` | Visible pixels for the same synthetic peptide |
+| `peptide_projection.png` | Synthetic projection image with atom indices |
 
-Use 40 pixels/angstrom for this example annotation. The pixel path centers the
-observed subset, whereas the calibrated JSON preserves the original whole-molecule
-centering, so the two inputs intentionally illustrate different centering conventions.
-The prediction code never reads the 3D structure used to create the example.
+The annotation uses 40 pixels per Å. The pixel path centers the observed subset. The calibrated JSON retains the whole-molecule origin. These inputs illustrate different centering conventions. Prediction never reads the 3D coordinates used to generate them.
 
-Regenerate with `PYTHONPATH=. python scripts/make_examples.py` (requires Pillow).
+To regenerate the files in a separate checkout, install Pillow and run `python scripts/make_examples.py` after installing MolLift.

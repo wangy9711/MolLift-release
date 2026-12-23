@@ -6,10 +6,8 @@ from typing import Dict, Tuple
 
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem import rdmolops
 from rdkit.Chem.rdchem import BondType as BT
-from rdkit.Chem.rdchem import ChiralType
-from rdkit.Chem.rdchem import ValenceType
+from rdkit.Chem.rdchem import ChiralType, ValenceType
 
 ATOMIC_TYPES_QM9 = {"H": 0, "C": 1, "N": 2, "O": 3, "F": 4}
 # Fixed vocabulary for datasets with broader chemistry.  The final one-hot slot from
@@ -123,17 +121,10 @@ def floyd_warshall(adj: np.ndarray, max_hop: int | None = None) -> np.ndarray:
     """Shortest path hops; unreachable -> 510 (dit_mc algos.pyx convention)."""
     del max_hop  # kept for API compatibility; no clipping applied
     n = adj.shape[0]
-    dist = np.full((n, n), _UNREACHABLE_HOPS, dtype=np.int64)
+    dist = np.where(adj > 0, 1, _UNREACHABLE_HOPS).astype(np.int64)
     np.fill_diagonal(dist, 0)
-    for i in range(n):
-        for j in range(n):
-            if adj[i, j] > 0:
-                dist[i, j] = 1
     for k in range(n):
-        for i in range(n):
-            for j in range(n):
-                if dist[i, k] + dist[k, j] < dist[i, j]:
-                    dist[i, j] = dist[i, k] + dist[k, j]
+        np.minimum(dist, dist[:, k, None] + dist[k, None, :], out=dist)
     return dist
 
 

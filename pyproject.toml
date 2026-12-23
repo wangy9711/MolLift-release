@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mollift"
-version = "0.1.0"
+version = "2.0"
 description = "Recover molecular conformers from atom-aligned planar observations"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,9 +13,12 @@ dependencies = ["torch>=2.4", "numpy>=1.24", "rdkit>=2025.3", "pyyaml>=6", "tqdm
 
 [project.optional-dependencies]
 refiner = ["openbabel-wheel==3.1.1.22"]
-train = ["pandas>=2", "pyarrow>=14"]
-annotator = ["PySide6>=6.5", "pillow>=10"]
-dev = ["pytest>=7", "build", "pillow>=10", "pandas>=2", "pyarrow>=14"]
+train = ["numpy>=2", "pandas>=2", "pyarrow>=24", "gemmi>=0.7", "scipy>=1.12", "networkx>=3"]
+evaluate = ["networkx>=3", "scipy>=1.12"]
+validity = ["posebusters==0.6.5"]
+so3 = ["e3nn>=0.5,<0.7"]
+annotator = ["PySide6-Essentials>=6.5", "pillow>=10"]
+dev = ["pytest>=7", "build", "pillow>=10"]
 
 [project.scripts]
 mollift = "mollift.cli:main"

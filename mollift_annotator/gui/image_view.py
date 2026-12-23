@@ -7,7 +7,11 @@ from typing import Dict, Optional, Tuple
 from PIL.ImageQt import toqpixmap
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QBrush, QPen
-from PySide6.QtWidgets import QGraphicsEllipseItem, QGraphicsPixmapItem, QGraphicsSimpleTextItem
+from PySide6.QtWidgets import (
+    QGraphicsEllipseItem,
+    QGraphicsPixmapItem,
+    QGraphicsSimpleTextItem,
+)
 
 from mollift_annotator.gui.zoom_view import ZoomableGraphicsView
 from mollift_annotator.render import load_projection_image

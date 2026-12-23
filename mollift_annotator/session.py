@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-import numpy as np
 from PIL import Image
 from rdkit import Chem
 

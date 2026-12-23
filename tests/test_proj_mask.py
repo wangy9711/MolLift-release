@@ -1,6 +1,5 @@
 """Tests for partial projection masks."""
 
-import numpy as np
 import torch
 
 from mollift_generator.data.proj_mask import (

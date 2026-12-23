@@ -1,9 +1,8 @@
-"""Chirality correction ported from dit_mc generate_confs.py."""
+"""Separate the original Generator parity transform from coordinate validation."""
 
 from __future__ import annotations
 
 import numpy as np
-from rdkit import Chem
 from rdkit.Chem import FindMolChiralCenters
 from rdkit.Chem.rdchem import ChiralType
 
@@ -16,7 +15,7 @@ CHIRALITY = {
 
 
 def get_chiral_centers_from_mol(mol) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return chiral center indices, flattened neighbor indices, and tags."""
+    """Return only four-neighbor centers used by the original z transform."""
     chiral_index = []
     chiral_nbr_index = []
     chiral_tag = []
@@ -73,49 +72,53 @@ def correct_chirality(pos: np.ndarray, mol) -> np.ndarray:
 REFLECT_Z = np.array([1.0, 1.0, -1.0])
 
 
-def _decision_from_parity(z_flip: np.ndarray) -> str:
-    """Classify parity products from signed volumes and target chiral tags.
-
-    Negative entries indicate inverted centers. Reflect only when all centers
-    are inverted; mixed signs require local corrections.
-    """
-    n = int(z_flip.size)
-    if n == 0:
-        return "achiral"
-    n_mismatch = int((z_flip < 0).sum())
-    if n_mismatch == 0:
-        return "keep"
-    if n_mismatch == n:
-        return "reflect"
-    return "diastereomer"
-
-
 def chirality_correct(pos: np.ndarray, mol) -> tuple[np.ndarray, dict]:
-    """Correct a global z reflection using tetrahedral tags from isomeric SMILES.
+    """Keep the trained Generator's coordinate convention and audit its output.
 
-    Only tagged centers with four explicit neighbors are checked. Mixed parity
-    mismatches are reported without changing coordinates; global reflection
-    cannot repair local stereochemical errors.
-
-    Return ``(corrected_pos, info)`` with decision, n_centers and n_mismatch.
-    Decisions are ``achiral``, ``keep``, ``reflect`` or ``diastereomer``; ``achiral``
-    means that no eligible tagged centers were found.
+    A global depth reflection is the pre-existing four-neighbor preprocessing
+    step. The post-transform report independently tests *all* tagged tetrahedra,
+    including implicit hydrogens, plus specified double bonds. The Solver handles
+    local errors. An unassigned or flat center cannot pass this validation.
     """
-    _, chiral_nbr_index, chiral_tag = get_chiral_centers_from_mol(mol)
-    n_centers = int(chiral_tag.size)
-    if n_centers == 0:
-        return pos, {"decision": "achiral", "n_centers": 0, "n_mismatch": 0}
-    nbr = chiral_nbr_index.reshape(-1, 4)
-    z_flip = signed_volume(pos[nbr]) * chiral_tag
-    n_mismatch = int((z_flip < 0).sum())
-    decision = _decision_from_parity(z_flip)
-    corrected = pos * REFLECT_Z if decision == "reflect" else pos
-    return corrected, {
-        "decision": decision,
-        "n_centers": n_centers,
-        "n_mismatch": n_mismatch,
-    }
+    from mollift_solver.stereo import stereo_report
+
+    _, neighbors, tags = get_chiral_centers_from_mol(mol)
+    corrected = pos
+    reflected = False
+    if tags.size:
+        parity = signed_volume(pos[neighbors.reshape(-1, 4)]) * tags
+        reflected = bool((parity == -1.0).all())
+        if reflected:
+            corrected = pos * REFLECT_Z
+    report = stereo_report(mol, corrected)
+    report["depth_transform"] = dict(n_four_neighbor_centers=int(tags.size),
+                                     reflected=reflected)
+    return corrected, report
 
 
-# Reserved feature width retained for checkpoint-compatible model construction.
 CHIRALITY_FEATURE_DIM = 3
+
+
+def chirality_onehot_from_mol(mol) -> np.ndarray:
+    """Per-atom [cw, ccw, is_stereocenter] from a mol that carries chiral tags.
+
+    Works for both label sources: a mol with tags set from ``AssignStereochemistryFrom3D``
+    (training) and a mol parsed from an isomeric SMILES (inference). Atom order is the mol
+    order, identical to featurization, so the feature aligns with ``atom_features``.
+    """
+    n = mol.GetNumAtoms()
+    feat = np.zeros((n, CHIRALITY_FEATURE_DIM), dtype=np.float32)
+    for idx, _ in FindMolChiralCenters(
+        mol, includeUnassigned=True, useLegacyImplementation=False
+    ):
+        feat[idx, 2] = 1.0  # is_stereocenter (graph-potential)
+    for atom in mol.GetAtoms():
+        tag = atom.GetChiralTag()
+        i = atom.GetIdx()
+        if tag == ChiralType.CHI_TETRAHEDRAL_CW:
+            feat[i, 0] = 1.0
+            feat[i, 2] = 1.0
+        elif tag == ChiralType.CHI_TETRAHEDRAL_CCW:
+            feat[i, 1] = 1.0
+            feat[i, 2] = 1.0
+    return feat
